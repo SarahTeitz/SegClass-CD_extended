@@ -129,24 +129,24 @@ class nnUnet_feature_maps_multiple(nn.Module):
         hook_handle3 = self.encoder_decoder.decoder.stages[-3].register_forward_hook(hook_)
         hook_handle4 = self.encoder_decoder.decoder.stages[-4].register_forward_hook(hook_)
         hook_handle5 = self.encoder_decoder.decoder.stages[-5].register_forward_hook(hook_)
-        # hook_handle6 = self.encoder_decoder.decoder.stages[-6].register_forward_hook(hook_)
-        # hook_handle7 = self.encoder_decoder.decoder.stages[-7].register_forward_hook(hook_)
+        hook_handle6 = self.encoder_decoder.decoder.stages[-6].register_forward_hook(hook_)
+
         _ = self.encoder_decoder(image)
         feature_maps1 = self.encoder_decoder.decoder.stages[-1].post
         feature_maps2 = self.encoder_decoder.decoder.stages[-2].post
         feature_maps3 = self.encoder_decoder.decoder.stages[-3].post
         feature_maps4 = self.encoder_decoder.decoder.stages[-4].post
         feature_maps5 = self.encoder_decoder.decoder.stages[-5].post
-        # feature_maps6 = self.encoder_decoder.decoder.stages[-6].post
-        # feature_maps7 = self.encoder_decoder.decoder.stages[-7].post
+        feature_maps6 = self.encoder_decoder.decoder.stages[-6].post
+
         hook_handle1.remove()
         hook_handle2.remove()
         hook_handle3.remove()
         hook_handle4.remove()
         hook_handle5.remove()
-        # hook_handle6.remove()
-        # hook_handle7.remove()
-        return feature_maps1, feature_maps2, feature_maps3, feature_maps4, feature_maps5
+        hook_handle6.remove()
+
+        return feature_maps1, feature_maps2, feature_maps3, feature_maps4, feature_maps5, feature_maps6
 
 
 ################## DINOv3 #################################

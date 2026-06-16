@@ -2,7 +2,7 @@
 import torch
 from torch import nn
 import torch.nn.functional as F
-from grid_sampler import ROI_grid_sampler, GeM_IrregularClassifier, MAE_encoder_classification_head, nnUnet_bottleneck_classification_head, GWAP_classification_head, multiple_featuremaps_GEM_classification, t1_t2_GEM_head
+from grid_sampler import ROI_grid_sampler, GeM_IrregularClassifier, MAE_encoder_classification_head, nnUnet_bottleneck_classification_head, multiple_featuremaps_GEM_classification, t1_t2_GEM_head, GeM_levels_feature_maps_classifier
 from feature_extractor import DINOv3VolumeFeatureExtractor, nnUnet_feature_maps, MAE_feature_extractor, MAE_encoder, nnUnet_bottleneck, nnUnet_feature_maps_multiple
 
 
@@ -254,47 +254,47 @@ class GeM_classification(nn.Module):
 
         return classifications, x1
 
-class DINO_GeM_classification(nn.Module):
-    def __init__(self, ckpt, out_dim, in_channels):
-        super(DINO_GeM_classification, self).__init__()
-        self.dino_feature_maps = DINOv3VolumeFeatureExtractor(ckpt=ckpt, out_dim=out_dim)
-        self.GeM_head = GeM_IrregularClassifier(in_channels)
+# class DINO_GeM_classification(nn.Module):
+#     def __init__(self, ckpt, out_dim, in_channels):
+#         super(DINO_GeM_classification, self).__init__()
+#         self.dino_feature_maps = DINOv3VolumeFeatureExtractor(ckpt=ckpt, out_dim=out_dim)
+#         self.GeM_head = GeM_IrregularClassifier(in_channels)
+#
+#     def forward(self, img, seg):
+#         x1 = self.dino_feature_maps(img)
+#         x2 = self.GeM_head(x1, seg)
+#         classifications = x2
+#
+#         return classifications
 
-    def forward(self, img, seg):
-        x1 = self.dino_feature_maps(img)
-        x2 = self.GeM_head(x1, seg)
-        classifications = x2
 
-        return classifications
+# class MAE_classification(nn.Module):
+#     def __init__(self, device, frozen_decoder, in_channels):
+#         super(MAE_classification, self).__init__()
+#
+#         self.MAE = MAE_feature_extractor(device,frozen_decoder)
+#         self.GeM_head = GeM_IrregularClassifier(in_channels)
+#
+#     def forward(self, img, seg):
+#         feature_maps = self.MAE(img)
+#         classifications = self.GeM_head(feature_maps, seg)
+#         return classifications, feature_maps
 
-
-class MAE_classification(nn.Module):
-    def __init__(self, device, frozen_decoder, in_channels):
-        super(MAE_classification, self).__init__()
-
-        self.MAE = MAE_feature_extractor(device,frozen_decoder)
-        self.GeM_head = GeM_IrregularClassifier(in_channels)
-
-    def forward(self, img, seg):
-        feature_maps = self.MAE(img)
-        classifications = self.GeM_head(feature_maps, seg)
-        return classifications, feature_maps
-
-class MAE_encoder_classification(nn.Module):
-    def __init__(self, device, num_classes, simple_pooling):
-        super(MAE_encoder_classification, self).__init__()
-        '''
-        what do I want from this? I want to do several classification per organ (several organs), where each one has a 
-        different number of classifications that are relevant to that sub-organ.
-        how to input the different segmentations into the bottle neck? maybe by using the tokens related to those segments?
-        
-        '''
-        self.MAE_encoder = MAE_encoder(device)
-        self.encoder_class_head = MAE_encoder_classification_head(num_classes, simple_pooling)
-    def forward(self, img, seg):
-        feature_patches, ids_restore, patch_size = self.MAE_encoder(img)
-        classifications = self.encoder_class_head(feature_patches, ids_restore, patch_size, seg)
-        return classifications, feature_patches
+# class MAE_encoder_classification(nn.Module):
+#     def __init__(self, device, num_classes, simple_pooling):
+#         super(MAE_encoder_classification, self).__init__()
+#         '''
+#         what do I want from this? I want to do several classification per organ (several organs), where each one has a
+#         different number of classifications that are relevant to that sub-organ.
+#         how to input the different segmentations into the bottle neck? maybe by using the tokens related to those segments?
+#
+#         '''
+#         self.MAE_encoder = MAE_encoder(device)
+#         self.encoder_class_head = MAE_encoder_classification_head(num_classes, simple_pooling)
+#     def forward(self, img, seg):
+#         feature_patches, ids_restore, patch_size = self.MAE_encoder(img)
+#         classifications = self.encoder_class_head(feature_patches, ids_restore, patch_size, seg)
+#         return classifications, feature_patches
 
 
 class nnUnet_encoder_classification(nn.Module):
@@ -312,18 +312,18 @@ class nnUnet_encoder_classification(nn.Module):
         return classification, bottleneck
 
 
-class nnUnet_GWAP_classification(nn.Module):
-    def __init__(self, nnunet_pathway,frozen_decoder, in_channels, num_classes):
-        super(nnUnet_GWAP_classification, self).__init__()
-        self.nnunet_feature_maps = nnUnet_feature_maps(nnunet_pathway, frozen_decoder)
-        self.GeM_head = GWAP_classification_head(in_channels, num_classes)
-
-    def forward(self, img, seg):
-        x1 = self.nnunet_feature_maps(img)
-        x2 = self.GeM_head(x1, seg)
-        classifications = x2
-
-        return classifications, x1
+# class nnUnet_GWAP_classification(nn.Module):
+#     def __init__(self, nnunet_pathway,frozen_decoder, in_channels, num_classes):
+#         super(nnUnet_GWAP_classification, self).__init__()
+#         self.nnunet_feature_maps = nnUnet_feature_maps(nnunet_pathway, frozen_decoder)
+#         self.GeM_head = GWAP_classification_head(in_channels, num_classes)
+#
+#     def forward(self, img, seg):
+#         x1 = self.nnunet_feature_maps(img)
+#         x2 = self.GeM_head(x1, seg)
+#         classifications = x2
+#
+#         return classifications, x1
 
 class GEM_multiple_classification(nn.Module):
     def __init__(self, nnunet_pathway, frozen_decoder, in_channels,label_num ):
@@ -332,19 +332,44 @@ class GEM_multiple_classification(nn.Module):
         self.GEM_head = multiple_featuremaps_GEM_classification(in_channels, label_num)
 
     def forward(self, img, seg):
-        feature_maps1, feature_maps2, feature_maps3, feature_maps4, feature_maps5 = self.nnunet_feature_maps(img)
-        classification = self.GEM_head(feature_maps1, feature_maps2, feature_maps3,feature_maps4, feature_maps5, seg)
+        feature_maps1, feature_maps2, feature_maps3, feature_maps4, feature_maps5, feature_maps6 = self.nnunet_feature_maps(img)
+        classification = self.GEM_head(feature_maps1, feature_maps2, feature_maps3,feature_maps4,feature_maps5, seg)
+        return classification, feature_maps1
+
+class GEM_levels_classification(nn.Module):
+    def __init__(self, nnunet_pathway, frozen_decoder, levels_num, label_num ):
+        super(GEM_levels_classification, self).__init__()
+        self.nnunet_feature_maps = nnUnet_feature_maps_multiple(nnunet_pathway, frozen_decoder)
+        self.GEM_head = GeM_levels_feature_maps_classifier(levels_num, label_num)
+
+    def forward(self, img, seg):
+        feature_maps1, feature_maps2, feature_maps3, feature_maps4, feature_maps5, feature_maps6 = self.nnunet_feature_maps(img)
+        classification = self.GEM_head([feature_maps1, feature_maps2, feature_maps3,feature_maps4, feature_maps5, feature_maps6], seg)
         return classification, feature_maps1
 
 class GEM_multiple_T1_T2_classification(nn.Module):
-    def __init__(self, nnunet_pathway_t2, nnunet_pathway_t1, frozen_decoder, in_channels,label_num):
+    def __init__(self, nnunet_pathway_t2, nnunet_pathway_t1, frozen_decoder, in_channels,label_num, if_modality):
         super(GEM_multiple_T1_T2_classification, self).__init__()
         self.nnunet_feature_maps1 = nnUnet_feature_maps_multiple(nnunet_pathway_t1, frozen_decoder)
+        self.nnunet_feature_maps2 = nnUnet_feature_maps_multiple(nnunet_pathway_t2, frozen_decoder)
+        self.GEM_head = t1_t2_GEM_head(in_channels, label_num, if_modality=if_modality)
+        # self.GEM_head = T1_T2_divided_classification(in_channels, label_num)
+
+    def forward(self, t1, t2, seg):
+        t1_1, t1_2, t1_3, t1_4, t1_5, t1_6 = self.nnunet_feature_maps1(t1)
+        t2_1,t2_2, t2_3, t2_4, t2_5, t2_6 = self.nnunet_feature_maps2(t2)
+        classification = self.GEM_head(seg, t1_1, t1_2, t1_3, t1_4, t1_5, t2_1,t2_2, t2_3, t2_4, t2_5)
+        return classification, t1_1
+
+class GEM_multiple_T2_T2_classification(nn.Module):
+    def __init__(self, nnunet_pathway_t2, frozen_decoder, in_channels,label_num):
+        super(GEM_multiple_T2_T2_classification, self).__init__()
+        self.nnunet_feature_maps1 = nnUnet_feature_maps_multiple(nnunet_pathway_t2, frozen_decoder)
         self.nnunet_feature_maps2 = nnUnet_feature_maps_multiple(nnunet_pathway_t2, frozen_decoder)
         self.GEM_head = t1_t2_GEM_head(in_channels, label_num)
 
     def forward(self, t1, t2, seg):
-        t1_1, t1_2, t1_3, t1_4, t1_5 = self.nnunet_feature_maps1(t1)
-        t2_1,t2_2, t2_3, t2_4, t2_5 = self.nnunet_feature_maps2(t2)
+        t1_1, t1_2, t1_3, t1_4, t1_5, t1_6 = self.nnunet_feature_maps1(t1)
+        t2_1,t2_2, t2_3, t2_4, t2_5, t2_6 = self.nnunet_feature_maps2(t2)
         classification = self.GEM_head(seg, t1_1, t1_2, t1_3, t1_4, t1_5, t2_1,t2_2, t2_3, t2_4, t2_5)
         return classification, t1_1

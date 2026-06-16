@@ -13,7 +13,7 @@ import torch
 from torch import nn
 import pickle
 from utilities import plot_and_save_losses, img_tranformations, make_subjects, pad_to_batch_max_collate, seed_all, seed_worker, grad_report, test_tranformations, MAE_tranformations, make_optimizer, label_weights
-from models import FPN_classification, GeM_classification,DINO_GeM_classification, MAE_classification, MAE_encoder_classification, nnUnet_encoder_classification, nnUnet_GWAP_classification, GEM_multiple_classification, GEM_multiple_T1_T2_classification
+from models import FPN_classification, GeM_classification,nnUnet_encoder_classification, GEM_multiple_classification, GEM_multiple_T1_T2_classification, GEM_levels_classification, GEM_multiple_T2_T2_classification
 from validation import validation
 import torchio as tio
 import numpy as np
@@ -24,12 +24,12 @@ print("ARGS:", sys.argv) # sanity check for arguments!
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--exp', type=str, default='', help='experiment name_name')
-parser.add_argument('--model', type=str, default='GEM_multiple_classification', help='model_name') # FPN_classification or DINO_classification  or GeM_classification
+parser.add_argument('--model', type=str, default='t1_t2_classification', help='model_name') # FPN_classification or DINO_classification  or GeM_classification
 parser.add_argument('--frozen_decoder', type=bool, default=False, help= 'is the decoder frozen or not')
 parser.add_argument('--max_epochs', type=int, default=20, help='maximum epochs to train') #try 200
 parser.add_argument('--batch_size', type=int, default=1, help='batch_size of data per gpu')
 parser.add_argument('--base_lr', type=float, default=0.0001, help='Learning rate for training') #
-parser.add_argument('--labelnum', type=int, default=1, help='trained samples')
+parser.add_argument('--labelnum', type=int, default=8, help='trained samples')
 parser.add_argument('--seed', type=int, default=1337, help='random seed')
 parser.add_argument('--accum_steps', type=int, default=8, help='how many micro-batches to accumulate for gradient accum')
 parser.add_argument('--gpu', type=str, default='3', help='GPU to use')
@@ -38,7 +38,8 @@ parser.add_argument('--spacing', type=float, default= [1,1,5.5], nargs="+", help
 parser.add_argument('--feature_maps', type = int, default= 32, help='how many feature maps as the output of DINOv3')
 parser.add_argument('--simple_pooling', type=bool, default=False, help='if to use average (True) or attention pooling(False)')
 parser.add_argument('--T1_only', type=bool, default=False, help='if training single contrast with T1')
-parser.add_argument('--feature_map_levels', type=int, default= 5, help= 'how many levels of feature maps are we using')
+parser.add_argument('--feature_map_levels', type=int, default= 6, help= 'how many levels of feature maps are we using')
+parser.add_argument('--if_modality', type=bool, default= True, help= 'should we have no modality weighting at all')
 
 args = parser.parse_args()
 
@@ -67,6 +68,9 @@ elif args.labelnum == 1:
         splits = pickle.load(f)
 elif args.labelnum == 8:
     with open("/argusdata4/sarah.teitz/data/classification/t1_t2_splits_5folds.pkl", 'rb') as f: # '/argusdata4/sarah.teitz/data/classification/ileum_thick_splits_5folds.pkl' for one class
+        splits = pickle.load(f)
+elif args.labelnum == 7:
+    with open("/argusdata4/sarah.teitz/data/classification/t1_splits_5folds.pkl", 'rb') as f: # '/argusdata4/sarah.teitz/data/classification/ileum_thick_splits_5folds.pkl' for one class
         splits = pickle.load(f)
 # for overfitting on a small dataset:
 # with open('/argusdata4/sarah.teitz/data/classification/ileum_subset_singlefold.pkl', 'rb') as f:
@@ -100,7 +104,7 @@ spacing = [1,1,5] if 'MAE' in model_name else args.spacing  # H, W, D
 label_map = {1:0, 3:0, 4:0, 5:0, 6:0, 7:2}
 pool_D, pool_H, pool_W = 32,128,128
 weighted_class = torch.tensor(1).to(device)# 6:torch.tensor([6.37,32.38,41.48,9.26,4.98,12.63]).to(device)# ileum only - all nine: [6.37,32.38,41.48,9.26,6.44,16.98,4.98,5.39,12.63]
-pos_weight = torch.tensor(1.364).to(device) if num_classes==1 else torch.tensor([2.025,14.379,18.698,3.396,1.364,4.996]).to(device) if num_classes==6 else torch.tensor([2.04,14.52,19.01,3.40,7.06,1.37,1.54,4.99]).to(device)
+pos_weight = torch.tensor(1.364).to(device) if num_classes==1 else torch.tensor([2.025,14.379,18.698,3.396,1.364,4.996]).to(device) if num_classes==6 else torch.tensor([2.04,14.52,19.01,3.40,7.06,1.37,1.54,4.99]).to(device) if num_classes==8 else torch.tensor([2.04,14.52,3.40,7.06,1.37,1.54,4.99]).to(device)
 use_amp = False # AMP was what caused the exploding gradients in the overfitting run
 feature_mps_num = args.feature_maps
 # k_sample_points = torch.tensor([0, 7584, 4755, 1265, 2975, 624, 808, 1]).to(device)
@@ -108,12 +112,13 @@ k_sample_points = torch.tensor([2048]).to(device)
 learn_disp = True
 eps = 0.1
 permute_orientation =  (0,1,3,4,2) if 'MAE' in model_name else (0,1,4,2,3)
-in_channels = 1 if 'MAE' in model_name else 320 if model_name=='nnUnet_encoder' else 800 if model_name=='GEM_multiple_classification' else 1600 if model_name=='t1_t2_classification'else 32 #used to be 800 for 5 feature maps
+in_channels = 1 if 'MAE' in model_name else 320 if model_name=='nnUnet_encoder' else 800 if model_name=='GEM_multiple_classification' else 1600 if model_name=='t1_t2_classification'or model_name == 't2_t2_classification' else 32 #used to be 800 for 5 feature maps
 num_workers = 2 if 'MAE' in model_name else 4
 simple_pooling = args.simple_pooling
 if_add_t1 = False
 if_T1_only = args.T1_only
 levels_num = args.feature_map_levels
+if_modality = args.if_modality
 
 if __name__ == "__main__":
     # make logger file
@@ -152,30 +157,38 @@ if __name__ == "__main__":
         # elif model_name == 'DINO_classification':
         #     model = DINO_classification(pool_D, pool_H, pool_W, Dino_path, feature_mps_num).to(device)
         #     collate_multiples = (16,16,16)
-        elif model_name == 'DINO_GeM_classification':
-            model = DINO_GeM_classification(Dino_path, feature_mps_num, in_channels).to(device)
-            collate_multiples = (16,16,16)
-        elif model_name == 'MAE_classification':
-            model = MAE_classification(device, frozen_decoder, in_channels).to(device)
-            collate_multiples = (448,368,30)
-        elif model_name == 'MAE_encoder':
-            # os.environ["MPLBACKEND"] = "Agg"  # must be set before importing pyplot anywhere
-            model = MAE_encoder_classification(device, num_classes, simple_pooling).to(device)
-            collate_multiples = (1, 1, 1) # 28,23,2 (448,368,30)
+        # elif model_name == 'DINO_GeM_classification':
+        #     model = DINO_GeM_classification(Dino_path, feature_mps_num, in_channels).to(device)
+        #     collate_multiples = (16,16,16)
+        # elif model_name == 'MAE_classification':
+        #     model = MAE_classification(device, frozen_decoder, in_channels).to(device)
+        #     collate_multiples = (448,368,30)
+        # elif model_name == 'MAE_encoder':
+        #     # os.environ["MPLBACKEND"] = "Agg"  # must be set before importing pyplot anywhere
+        #     model = MAE_encoder_classification(device, num_classes, simple_pooling).to(device)
+        #     collate_multiples = (1, 1, 1) # 28,23,2 (448,368,30)
         elif model_name == 'nnUnet_encoder':
             model = nnUnet_encoder_classification(pretrain_nnunet_path, in_channels, num_classes).to(device)
             collate_multiples = (128, 128, 16)
-        elif model_name == 'GWAP_classification':
-            model = nnUnet_GWAP_classification(pretrain_nnunet_path, frozen_decoder, in_channels, num_classes ).to(device)
-            collate_multiples = (128, 128, 16)
+        # elif model_name == 'GWAP_classification':
+        #     model = nnUnet_GWAP_classification(pretrain_nnunet_path, frozen_decoder, in_channels, num_classes ).to(device)
+        #     collate_multiples = (128, 128, 16)
         elif model_name == 'GEM_multiple_classification':
             if if_T1_only:
                 model = GEM_multiple_classification(pretrain_t1_nnunet_path, frozen_decoder, in_channels, num_classes).to(device)
             else:
                 model = GEM_multiple_classification(pretrain_nnunet_path, frozen_decoder, in_channels, num_classes).to(device)
             collate_multiples = (128, 128, 16)
+        elif model_name == 'levels_classification':
+            model = GEM_levels_classification(pretrain_nnunet_path, frozen_decoder, levels_num, num_classes).to(device)
+            collate_multiples = (128, 128, 16)
         elif model_name == 't1_t2_classification':
-            model = GEM_multiple_T1_T2_classification(pretrain_nnunet_path, pretrain_t1_nnunet_path, frozen_decoder, in_channels, num_classes).to(device)
+            model = GEM_multiple_T1_T2_classification(pretrain_nnunet_path, pretrain_t1_nnunet_path, frozen_decoder, in_channels, num_classes, if_modality=if_modality).to(device)
+            collate_multiples = (128, 128, 16)
+            if_add_t1 = True
+        elif model_name == 't2_t2_classification':
+            model = GEM_multiple_T2_T2_classification(pretrain_nnunet_path, frozen_decoder,
+                                                      in_channels, num_classes).to(device)
             collate_multiples = (128, 128, 16)
             if_add_t1 = True
 

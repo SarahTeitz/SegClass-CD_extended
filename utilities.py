@@ -717,7 +717,7 @@ def make_optimizer(model_name, lr, model):
         ]
     elif 't1_t2_classification' in model_name:
         param_groups = [
-            {"params": model.nnunet_feature_maps1.parameters(), "lr": 0.1*lr},
+            {"params": model.nnunet_feature_maps1.parameters(), "lr": lr},
             {"params": model.nnunet_feature_maps2.parameters(), "lr": lr},
             {"params": model.GEM_head.parameters(), "lr": lr}
         ]

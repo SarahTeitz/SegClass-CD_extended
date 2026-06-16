@@ -201,17 +201,18 @@ class ROI_grid_sampler(nn.Module):
 
 # masked GeM:
 class MaskedGeMPool(nn.Module):
-    def __init__(self, p=3.0, eps=1e-6):
+    def __init__(self, p=3.0, eps=1e-6, num_channels=1): # need to add in the channels
         super().__init__()
-        self.p = nn.Parameter(torch.tensor(float(p)))
+        self.p = nn.Parameter(torch.tensor(float(p))) # turn this off while switching to channels based
+        # self.p = nn.Parameter(torch.full((num_channels,), float(p))) # [C]
         self.eps = eps
 
     def forward(self, feats, mask):  # feats: [B,C,D,H,W], mask: [B,D,H,W]
         mask = mask.clamp(0, 1)
-        # print(self.p)
 
         denom = mask.sum(dim=(2,3,4), keepdim=True).clamp_min(self.eps)
         p = torch.clamp(self.p, 1e-3, 10.0)
+        # p = p.view(1, -1, 1, 1, 1)  # -> [1,C,1,1,1] for broadcasting
         x = F.relu(feats).clamp_min(1e-6).pow(p)
         x = (x * mask).sum(dim=(2,3,4), keepdim=True) / denom
         x = x.clamp_min(1e-6).pow(1.0 / p)
@@ -234,11 +235,11 @@ class GeM_IrregularClassifier(nn.Module):
 class GeM_multiple_feature_maps_classifier(nn.Module):
     def __init__(self, in_channels, num_classes=1, p_init=3.0):
         super(GeM_multiple_feature_maps_classifier, self).__init__()
-        self.pool1 = MaskedGeMPool(p=p_init)
-        self.pool2 = MaskedGeMPool(p=p_init)
-        self.pool3 = MaskedGeMPool(p=p_init)
-        self.pool4 = MaskedGeMPool(p=p_init)
-        self.pool5 = MaskedGeMPool(p=p_init)
+        self.pool1 = MaskedGeMPool(p=p_init, num_channels=32)
+        self.pool2 = MaskedGeMPool(p=p_init, num_channels=64)
+        self.pool3 = MaskedGeMPool(p=p_init, num_channels=128)
+        self.pool4 = MaskedGeMPool(p=p_init, num_channels=256)
+        self.pool5 = MaskedGeMPool(p=p_init, num_channels=320)
         # self.bn = nn.BatchNorm1d(in_channels) # not useful when accumulating gradients
         self.fc = nn.Linear(in_channels, num_classes)
 
@@ -388,86 +389,87 @@ class nnUnet_bottleneck_classification_head(nn.Module):
         classification = self.GEM_head(bottleneck[-1], downsampled_bottleneck_seg, bottleneck[-2], downsampled_feature_map_seg)
         return classification
 
-class GWAP(nn.Module):
-    def __init__(self, in_channels, init_alpha=1, eps = 1e-12):
-        super(GWAP, self).__init__()
-
-        self.alpha = nn.Parameter(torch.tensor(float(init_alpha)))
-        self.eps = eps
-        self.attention = nn.Conv3d(in_channels, 1, kernel_size=1)
-
-    def forward(self, x, mask=None):
-        """
-        x:    (B, C, H, W, D)
-        mask: (B, 1, H, W, D) or (B, H, W) or (B, 1, H, W) float/bool
-              1/True = keep, 0/False = ignore
-        returns: (B, C)
-        """
-        B, C, H, W, D = x.shape
-        x_flat = x.view(B, C, -1)  # (B, C, HWD)
-        scores = self.attention(x)
-        # logits = self.alpha * x_flat
-
-        # Set masked-out logits to a very negative number so softmax ~ 0 there
-        logits = scores.masked_fill(~mask.bool(), self.eps)
-        weights = F.softmax(scores.view(B, 1, -1), dim=2)
-        weights = weights.view(B, 1, H, W, D)
-        # weights = F.softmax(logits, dim=-1)  # (B, C, HWD)
-        weighted_features = x * weights
-        pooled_output = torch.sum(weighted_features, dim=(2, 3, 4))
-
-        # out = (weights * x_flat).sum(dim=-1)  # (B, C)
-
-        return pooled_output
-
-
-
-class GWAP_classification_head(nn.Module):
-    def __init__(self, in_channels, label_num):
-        super(GWAP_classification_head, self).__init__()
-        self.pool = GWAP(in_channels)
-        # self.bn = nn.BatchNorm1d(in_channels) # not useful when accumulating gradients
-        self.fc = nn.Linear(in_channels, label_num)
-
-    def forward(self, feats, mask):  # feats from your ResNet stage
-        # when I'll add the colon, I will need to pool per segmentation and then fc for each and then concatenate
-        z = self.pool(feats, mask)  # [B,C]
-        # z = self.bn(z)
-        return self.fc(z)  # [B,num_classes]
+# class GWAP(nn.Module):
+#     def __init__(self, in_channels, init_alpha=1, eps = 1e-12):
+#         super(GWAP, self).__init__()
+#
+#         self.alpha = nn.Parameter(torch.tensor(float(init_alpha)))
+#         self.eps = eps
+#         self.attention = nn.Conv3d(in_channels, 1, kernel_size=1)
+#
+#     def forward(self, x, mask=None):
+#         """
+#         x:    (B, C, H, W, D)
+#         mask: (B, 1, H, W, D) or (B, H, W) or (B, 1, H, W) float/bool
+#               1/True = keep, 0/False = ignore
+#         returns: (B, C)
+#         """
+#         B, C, H, W, D = x.shape
+#         x_flat = x.view(B, C, -1)  # (B, C, HWD)
+#         scores = self.attention(x)
+#         # logits = self.alpha * x_flat
+#
+#         # Set masked-out logits to a very negative number so softmax ~ 0 there
+#         logits = scores.masked_fill(~mask.bool(), self.eps)
+#         weights = F.softmax(scores.view(B, 1, -1), dim=2)
+#         weights = weights.view(B, 1, H, W, D)
+#         # weights = F.softmax(logits, dim=-1)  # (B, C, HWD)
+#         weighted_features = x * weights
+#         pooled_output = torch.sum(weighted_features, dim=(2, 3, 4))
+#
+#         # out = (weights * x_flat).sum(dim=-1)  # (B, C)
+#
+#         return pooled_output
+#
+#
+#
+# class GWAP_classification_head(nn.Module):
+#     def __init__(self, in_channels, label_num):
+#         super(GWAP_classification_head, self).__init__()
+#         self.pool = GWAP(in_channels)
+#         # self.bn = nn.BatchNorm1d(in_channels) # not useful when accumulating gradients
+#         self.fc = nn.Linear(in_channels, label_num)
+#
+#     def forward(self, feats, mask):  # feats from your ResNet stage
+#         # when I'll add the colon, I will need to pool per segmentation and then fc for each and then concatenate
+#         z = self.pool(feats, mask)  # [B,C]
+#         # z = self.bn(z)
+#         return self.fc(z)  # [B,num_classes]
 
 class multiple_featuremaps_GEM_classification(nn.Module):
     def __init__(self, in_channels, label_num):
         super(multiple_featuremaps_GEM_classification, self).__init__()
         self.GEM_head = GeM_multiple_feature_maps_classifier(in_channels, num_classes=label_num)
-    def forward(self, featuremap1, featuremap2, featuremap3, featuremap4, featuremaps5, seg):
+    def forward(self, featuremap1, featuremap2, featuremap3, featuremap4, featuremap5, seg):
         downsampled_seg2 = F.max_pool3d(seg.float(), kernel_size=(1, 2, 2), stride=(1, 2, 2))
         downsampled_seg3 = F.max_pool3d(seg.float(), kernel_size=(1, 4, 4), stride=(1, 4, 4))
         downsampled_seg4 = F.max_pool3d(seg.float(), kernel_size=(2, 8, 8), stride=(2, 8, 8))
         downsampled_seg5 = F.max_pool3d(seg.float(), kernel_size=(4, 16, 16), stride=(4, 16, 16))
         # downsampled_seg6 = F.max_pool3d(seg.float(), kernel_size=(4, 32, 32), stride=(4, 32, 32))
         # downsampled_seg7 = F.max_pool3d(seg.float(), kernel_size=(8, 32, 32), stride=(8, 32, 32))
-        classification = self.GEM_head(featuremap1, seg, featuremap2,downsampled_seg2, featuremap3, downsampled_seg3, featuremap4, downsampled_seg4, featuremaps5, downsampled_seg5)
+        classification = self.GEM_head(featuremap1, seg, featuremap2,downsampled_seg2, featuremap3, downsampled_seg3, featuremap4, downsampled_seg4, featuremap5, downsampled_seg5)
         return classification
 
 
 class t1_t2_GEM_head(nn.Module):
-    def __init__(self, in_channels, label_num):
+    def __init__(self, in_channels, label_num, if_modality):
         super(t1_t2_GEM_head, self).__init__()
-        self.GEM_head = t1_t2_GEM_classifier(in_channels, num_classes=label_num) # switch to T1_T2_divided_classification when necessary - some labels are contrast dependant
+        self.GEM_head = t1_t2_GEM_classifier(in_channels, num_classes=label_num, if_modality = if_modality) # switch to T1_T2_divided_classification when necessary - some labels are contrast dependant
         self.GEM_head_divided = T1_T2_divided_classification(in_channels)
     def forward(self, seg, t1_1, t1_2, t1_3,t1_4, t1_5, t2_1, t2_2, t2_3, t2_4, t2_5):
         downsampled_seg2 = F.max_pool3d(seg.float(), kernel_size=(1, 2, 2), stride=(1, 2, 2))
         downsampled_seg3 = F.max_pool3d(seg.float(), kernel_size=(1, 4, 4), stride=(1, 4, 4))
         downsampled_seg4 = F.max_pool3d(seg.float(), kernel_size=(2, 8, 8), stride=(2, 8, 8))
         downsampled_seg5 = F.max_pool3d(seg.float(), kernel_size=(4, 16, 16), stride=(4, 16, 16))
-        classification = self.GEM_head_divided(seg, downsampled_seg2,downsampled_seg3,downsampled_seg4,downsampled_seg5,
+        classification = self.GEM_head(seg, downsampled_seg2,downsampled_seg3,downsampled_seg4,downsampled_seg5,
                                        t1_1, t1_2, t1_3, t1_4, t1_5, t2_1, t2_2, t2_3, t2_4, t2_5)
         return classification
 
 
 class t1_t2_GEM_classifier(nn.Module):
-    def __init__(self, in_channels, num_classes=1, p_init=3.0):
+    def __init__(self, in_channels, num_classes=1, p_init=3.0, if_modality = False):
         super(t1_t2_GEM_classifier, self).__init__()
+        self.if_modality = if_modality
         self.t1pool1 = MaskedGeMPool(p=p_init)
         self.t1pool2 = MaskedGeMPool(p=p_init)
         self.t1pool3 = MaskedGeMPool(p=p_init)
@@ -479,6 +481,14 @@ class t1_t2_GEM_classifier(nn.Module):
         self.t2pool4 = MaskedGeMPool(p=p_init)
         self.t2pool5 = MaskedGeMPool(p=p_init)
         self.fc = nn.Linear(in_channels, num_classes)
+        self.a = nn.Parameter(torch.rand(num_classes))
+
+        self.learned_classification = LearnedModalityWeightedClassifier(in_channels, 256, num_classes) #learned modality
+
+        self.RealAttentionClassification = AttentionMultiHeadClassifier(num_classes=num_classes)
+
+        self.modality_atten = TwoModalAttentionClassifier(input_dim= in_channels//2, num_classes=num_classes)
+        self.feature_atten = FeatureAttentionClassifier(input_dim= in_channels//2, num_classes=num_classes)
 
         self.classification_heads = nn.ModuleList([
             # nn.Sequential(                       # three layers
@@ -526,105 +536,412 @@ class t1_t2_GEM_classifier(nn.Module):
         z_8 = self.t2pool3(t2_3, mask3)
         z_9 = self.t2pool4(t2_4, mask4)
         z_10 = self.t2pool5(t2_5, mask5)
-        z = torch.cat((z_1, z_2, z_3, z_4, z_5, z_6, z_7, z_8, z_9, z_10 ), dim=1)
-        classification = torch.cat([head(z) for head in self.classification_heads], dim=1)
+        z_t1 = torch.cat((z_1, z_2, z_3, z_4, z_5), dim=1)
+        z_t2 = torch.cat((z_6, z_7, z_8, z_9, z_10 ), dim=1)
+        #-----------------
+        # z = torch.cat((z_1, z_2, z_3, z_4, z_5, z_6, z_7, z_8, z_9, z_10 ), dim=1) #- prior to modality weighting
+        # classification = torch.cat([head(z) for head in self.classification_heads], dim=1) #- prior to modality weighting
+        #------------------
+        # linear classification:
+        # outputs = []
+        # for i, head in enumerate(self.classification_heads):
+        #     a_i = torch.sigmoid(self.a[i])
+        #     z_i = torch.cat(((1 - a_i) * z_t1, a_i * z_t2),dim=1)
+        #     outputs.append(head(z_i))
+        # classification = torch.cat(outputs, dim=1)
+        #-----------------
+        # Learned modality weighting:
+        # classification = self.learned_classification(z_t1, z_t2)
+        # first attention weighting - on the features, not between T1 and T2:
+        # classification= self.RealAttentionClassification(torch.cat((z_t1,z_t2), dim=1))
+        #-----------------------------------------------
+        # modality attention:
+        if self.if_modality:
+            classification = self.modality_atten(z_t1, z_t2)
+        else:
+            classification = self.feature_atten(z_t1, z_t2)
+
         return classification #self.classification_heads(z)  # [B,num_classes]
 
-class T1_T2_divided_classification(nn.Module):
-    def __init__(self, in_channels, num_classes=1, p_init=0.3):
-        super(T1_T2_divided_classification, self).__init__()
-        self.t1pool1 = MaskedGeMPool(p=p_init)
-        self.t1pool2 = MaskedGeMPool(p=p_init)
-        self.t1pool3 = MaskedGeMPool(p=p_init)
-        self.t1pool4 = MaskedGeMPool(p=p_init)
-        self.t1pool5 = MaskedGeMPool(p=p_init)
-        self.t2pool1 = MaskedGeMPool(p=p_init)
-        self.t2pool2 = MaskedGeMPool(p=p_init)
-        self.t2pool3 = MaskedGeMPool(p=p_init)
-        self.t2pool4 = MaskedGeMPool(p=p_init)
-        self.t2pool5 = MaskedGeMPool(p=p_init)
+# class T1_T2_divided_classification(nn.Module):
+#     def __init__(self, in_channels, num_classes=1, p_init=0.3, shared_classes=5):
+#         super(T1_T2_divided_classification, self).__init__()
+#         self.t1pool1 = MaskedGeMPool(p=p_init)
+#         self.t1pool2 = MaskedGeMPool(p=p_init)
+#         self.t1pool3 = MaskedGeMPool(p=p_init)
+#         self.t1pool4 = MaskedGeMPool(p=p_init)
+#         self.t1pool5 = MaskedGeMPool(p=p_init)
+#         self.t2pool1 = MaskedGeMPool(p=p_init)
+#         self.t2pool2 = MaskedGeMPool(p=p_init)
+#         self.t2pool3 = MaskedGeMPool(p=p_init)
+#         self.t2pool4 = MaskedGeMPool(p=p_init)
+#         self.t2pool5 = MaskedGeMPool(p=p_init)
+#
+#         self.a1 = nn.Parameter(torch.tensor(0.8))
+#         self.a2 = nn.Parameter(torch.tensor(0.8))
+#         self.a3 = nn.Parameter(torch.tensor(0.8))
+#         self.a4 = nn.Parameter(torch.tensor(0.8))
+#         self.a5 = nn.Parameter(torch.tensor(0.8))
+#
+#         self.inflammation_head = nn.Sequential(                # two layers
+#                   nn.Dropout(p=0.2),
+#                   nn.Linear(in_channels, 512),
+#                   nn.ReLU(),
+#                   nn.Dropout(p=0.2),
+#                   nn.Linear(512, 1),
+#                   )
+#         self.fistula_head = nn.Sequential(                # two layers
+#                   nn.Dropout(p=0.2),
+#                   nn.Linear(in_channels, 512),
+#                   nn.ReLU(),
+#                   nn.Dropout(p=0.2),
+#                   nn.Linear(512, 1),
+#                   )
+#         self.mesenteric_head = nn.Sequential(                # two layers
+#                   nn.Dropout(p=0.2),
+#                   nn.Linear(in_channels//2, 512),
+#                   nn.ReLU(),
+#                   nn.Dropout(p=0.2),
+#                   nn.Linear(512, 1),
+#                   )
+#         self.stenosis_head = nn.Sequential(                # two layers
+#                   nn.Dropout(p=0.2),
+#                   nn.Linear(in_channels, 512),
+#                   nn.ReLU(),
+#                   nn.Dropout(p=0.2),
+#                   nn.Linear(512, 1),
+#                   )
+#         self.comb_head = nn.Sequential(                # two layers
+#                   nn.Dropout(p=0.2),
+#                   nn.Linear(in_channels//2, 512),
+#                   nn.ReLU(),
+#                   nn.Dropout(p=0.2),
+#                   nn.Linear(512, 1),
+#                   )
+#         self.thickness_head = nn.Sequential(                # two layers
+#                   nn.Dropout(p=0.2),
+#                   nn.Linear(in_channels, 512),
+#                   nn.ReLU(),
+#                   nn.Dropout(p=0.2),
+#                   nn.Linear(512, 1),
+#                   )
+#         self.enhancement_head = nn.Sequential(                # two layers
+#                   nn.Dropout(p=0.2),
+#                   nn.Linear(in_channels//2, 512),
+#                   nn.ReLU(),
+#                   nn.Dropout(p=0.2),
+#                   nn.Linear(512, 1),
+#                   )
+#         self.prestenotic_head = nn.Sequential(                # two layers
+#                   nn.Dropout(p=0.2),
+#                   nn.Linear(in_channels, 512),
+#                   nn.ReLU(),
+#                   nn.Dropout(p=0.2),
+#                   nn.Linear(512, 1),
+#                   )
+#
+#     def forward(self, mask1, t1_1, t1_2, t1_3, t1_4, t1_5, t2_1, t2_2, t2_3, t2_4,
+#                 t2_5):  # feats from your ResNet stage
+#         # when I'll add the colon, I will need to pool per segmentation and then fc for each and then concatenate
+#         mask2 = F.max_pool3d(mask1.float(), kernel_size=(1, 2, 2), stride=(1, 2, 2))
+#         mask3 = F.max_pool3d(mask1.float(), kernel_size=(1, 4, 4), stride=(1, 4, 4))
+#         mask4 = F.max_pool3d(mask1.float(), kernel_size=(2, 8, 8), stride=(2, 8, 8))
+#         mask5 = F.max_pool3d(mask1.float(), kernel_size=(4, 16, 16), stride=(4, 16, 16))
+#         z_11 = self.t1pool1(t1_1, mask1)  # [B,C]
+#         z_12 = self.t1pool2(t1_2, mask2)
+#         z_13 = self.t1pool3(t1_3, mask3)
+#         z_14 = self.t1pool4(t1_4, mask4)
+#         z_15 = self.t1pool5(t1_5, mask5)
+#         z_21 = self.t2pool1(t2_1, mask1)  # [B,C]
+#         z_22 = self.t2pool2(t2_2, mask2)
+#         z_23 = self.t2pool3(t2_3, mask3)
+#         z_24 = self.t2pool4(t2_4, mask4)
+#         z_25 = self.t2pool5(t2_5, mask5)
+#         # z_all = torch.cat((z_11, z_12, z_13, z_14, z_15, z_21, z_22, z_23, z_24, z_25), dim=1)
+#         z_t1 = torch.cat((z_11, z_12, z_13, z_14, z_15),dim=1)
+#         z_t2 = torch.cat((z_21, z_22,z_23,z_24,z_25),dim=1)
+#         # z_all = torch.cat(((1-self.a)*z_t1, self.a*z_t2), dim=1)
+#
+#         # some classes are only relevant to t1 images, like comb sign and enhancement:
+#         class_inflammation = self.inflammation_head(torch.cat(((1-self.a1)*z_t1, self.a1*z_t2), dim=1))
+#         class_fistula = self.fistula_head(torch.cat(((1-self.a2)*z_t1, self.a2*z_t2), dim=1))
+#         class_mesenteric = self.mesenteric_head(z_t2)
+#         class_stenosis = self.stenosis_head(torch.cat(((1-self.a3)*z_t1, self.a3*z_t2), dim=1))
+#         class_comb = self.comb_head(z_t1)
+#         class_thickness = self.thickness_head(torch.cat(((1-self.a4)*z_t1, self.a4*z_t2), dim=1))
+#         class_enhancement = self.enhancement_head(z_t1)
+#         class_prestenotic = self.prestenotic_head(torch.cat(((1-self.a5)*z_t1, self.a5*z_t2), dim=1))
+#         # concatenate all the classes:
+#         classification = torch.cat((class_inflammation,class_fistula,class_mesenteric,class_stenosis,class_comb,class_thickness,class_enhancement, class_prestenotic), dim=1)
+#         return classification
 
-        self.inflammation_head = nn.Sequential(                # two layers
-                  nn.Dropout(p=0.2),
-                  nn.Linear(in_channels, 512),
-                  nn.ReLU(),
-                  nn.Dropout(p=0.2),
-                  nn.Linear(512, 1),
-                  )
-        self.fistula_head = nn.Sequential(                # two layers
-                  nn.Dropout(p=0.2),
-                  nn.Linear(in_channels, 512),
-                  nn.ReLU(),
-                  nn.Dropout(p=0.2),
-                  nn.Linear(512, 1),
-                  )
-        self.mesenteric_head = nn.Sequential(                # two layers
-                  nn.Dropout(p=0.2),
-                  nn.Linear(in_channels, 512),
-                  nn.ReLU(),
-                  nn.Dropout(p=0.2),
-                  nn.Linear(512, 1),
-                  )
-        self.stenosis_head = nn.Sequential(                # two layers
-                  nn.Dropout(p=0.2),
-                  nn.Linear(in_channels, 512),
-                  nn.ReLU(),
-                  nn.Dropout(p=0.2),
-                  nn.Linear(512, 1),
-                  )
-        self.comb_head = nn.Sequential(                # two layers
-                  nn.Dropout(p=0.2),
-                  nn.Linear(in_channels//2, 512),
-                  nn.ReLU(),
-                  nn.Dropout(p=0.2),
-                  nn.Linear(512, 1),
-                  )
-        self.thickness_head = nn.Sequential(                # two layers
-                  nn.Dropout(p=0.2),
-                  nn.Linear(in_channels, 512),
-                  nn.ReLU(),
-                  nn.Dropout(p=0.2),
-                  nn.Linear(512, 1),
-                  )
-        self.enhancement_head = nn.Sequential(                # two layers
-                  nn.Dropout(p=0.2),
-                  nn.Linear(in_channels//2, 512),
-                  nn.ReLU(),
-                  nn.Dropout(p=0.2),
-                  nn.Linear(512, 1),
-                  )
-        self.prestenotic_head = nn.Sequential(                # two layers
-                  nn.Dropout(p=0.2),
-                  nn.Linear(in_channels, 512),
-                  nn.ReLU(),
-                  nn.Dropout(p=0.2),
-                  nn.Linear(512, 1),
-                  )
 
-    def forward(self, mask1, mask2, mask3, mask4, mask5, t1_1, t1_2, t1_3, t1_4, t1_5, t2_1, t2_2, t2_3, t2_4,
-                t2_5):  # feats from your ResNet stage
-        # when I'll add the colon, I will need to pool per segmentation and then fc for each and then concatenate
-        z_11 = self.t1pool1(t1_1, mask1)  # [B,C]
-        z_12 = self.t1pool2(t1_2, mask2)
-        z_13 = self.t1pool3(t1_3, mask3)
-        z_14 = self.t1pool4(t1_4, mask4)
-        z_15 = self.t1pool5(t1_5, mask5)
-        z_21 = self.t2pool1(t2_1, mask1)  # [B,C]
-        z_22 = self.t2pool2(t2_2, mask2)
-        z_23 = self.t2pool3(t2_3, mask3)
-        z_24 = self.t2pool4(t2_4, mask4)
-        z_25 = self.t2pool5(t2_5, mask5)
-        z_all = torch.cat((z_11, z_12, z_13, z_14, z_15, z_21, z_22, z_23, z_24, z_25), dim=1)
-        z_t1 = torch.cat((z_11, z_12, z_13, z_14, z_15),dim=1)
-        # some classes are only relevant to t1 images, like comb sign and enhancement:
-        class_inflammation = self.inflammation_head(z_all)
-        class_fistula = self.fistula_head(z_all)
-        class_mesenteric = self.mesenteric_head(z_all)
-        class_stenosis = self.stenosis_head(z_all)
-        class_comb = self.comb_head(z_t1)
-        class_thickness = self.thickness_head(z_all)
-        class_enhancement = self.enhancement_head(z_t1)
-        class_prestenotic = self.prestenotic_head(z_all)
-        # concatenate all the classes:
-        classification = torch.cat((class_inflammation,class_fistula,class_mesenteric,class_stenosis,class_comb,class_thickness,class_enhancement, class_prestenotic), dim=1)
-        return classification
+class GeM_levels_feature_maps_classifier(nn.Module):
+    def __init__(self, levels_num, num_classes=1, p_init=3.0):
+        super(GeM_levels_feature_maps_classifier, self).__init__()
+        self.levels_num = levels_num
+        self.in_channels = 32 if levels_num == 1 else 96 if levels_num == 2 else 224 if levels_num == 3 else 480 if levels_num == 4 else 800 if levels_num == 5 else 1120
+        self.pools = nn.ModuleList([MaskedGeMPool(p=p_init) for _ in range(levels_num)])
+        self.all_pool_specs = [
+            None,
+            ((1, 2, 2), (1, 2, 2)),
+            ((1, 4, 4), (1, 4, 4)),
+            ((2, 8, 8), (2, 8, 8)),
+            ((4, 16, 16), (4, 16, 16)),
+            ((4, 32, 32), (4, 32, 32)),
+            ((8, 32, 32), (8, 32, 32)),
+        ]
+        self.pool_specs = self.all_pool_specs[:levels_num]
+        self.fc = nn.Linear(self.in_channels, num_classes)
+
+    def _make_masks(self, seg):
+        seg = seg.float()
+        masks = []
+
+        for spec in self.pool_specs:
+            if spec is None:
+                masks.append(seg)
+            else:
+                kernel_size, stride = spec
+                masks.append(F.max_pool3d(seg, kernel_size=kernel_size, stride=stride))
+
+        return masks
+
+    def forward(self, featuremaps, seg):  # feats from your ResNet stage
+        featuremaps = featuremaps[:self.levels_num]
+        masks = self._make_masks(seg)
+
+        pooled = [
+            pool(fmap, mask)
+            for pool, fmap, mask in zip(self.pools, featuremaps, masks)
+        ]
+
+        z = torch.cat(pooled, dim=1)
+        classification = self.fc(z)
+        return classification   # [B,num_classes]
+
+class LearnedModalityWeightedClassifier(nn.Module):
+    def __init__(self, channels_num, d_model, num_classes):
+        super().__init__()
+
+        self.proj1 = nn.Linear(channels_num//2, d_model)
+        self.proj2 = nn.Linear(channels_num//2, d_model)
+
+        # attention score per modality
+        self.modality_attn = nn.Sequential(
+            nn.Linear(d_model, d_model),
+            nn.Tanh(),
+            nn.Linear(d_model, num_classes) # used to be 1
+        )
+
+        self.classification_heads = nn.ModuleList([
+            nn.Linear(d_model, 1)
+            for _ in range(num_classes)
+        ])
+
+    def forward(self, x1, x2):
+
+        h1 = self.proj1(x1)  # [B, D]
+        h2 = self.proj2(x2)  # [B, D]
+
+        H = torch.stack([h1, h2], dim=1)  # [B, 2, D]
+
+        scores = self.modality_attn(H)   # [B, 2, 1] -> [B,2,C] in newer version
+        weights = torch.softmax(scores, dim=1)
+
+        # z = (weights * H).sum(dim=1)      # [B, D]
+        #
+        # outputs = [
+        #     head(z)
+        #     for head in self.classification_heads
+        # ]
+
+        Z = torch.einsum("bmd,bmc->bcd", H, weights)  # [B, C, D]
+
+        outputs = [
+            head(Z[:, c, :])  # [B, D] -> [B, 1]
+            for c, head in enumerate(self.classification_heads)
+        ]
+        return torch.cat(outputs, dim=1)
+
+class AttentionMultiHeadClassifier(nn.Module):
+    def __init__(self, num_classes=8, seq_len=50, token_dim=32, attn_heads=2, dropout=0.3): #new split
+        super().__init__()
+
+        assert seq_len * token_dim == 1600
+
+        self.seq_len = seq_len
+        self.token_dim = token_dim
+        self.num_class = num_classes
+
+        # 8 class-specific query vectors - --- new
+        self.class_queries = nn.Parameter(
+            torch.randn(1, num_classes, token_dim)
+        )
+
+        self.attn = nn.MultiheadAttention(
+            embed_dim=token_dim,
+            num_heads=attn_heads,
+            batch_first=True,
+            dropout=dropout
+        )
+
+        self.norm = nn.LayerNorm(token_dim)
+
+        self.class_heads = nn.ModuleList([
+            nn.Sequential(
+                nn.Linear(token_dim, 1),
+            )
+            for _ in range(num_classes)
+        ])
+
+    def forward(self, x):
+        # x: [B, 1600]
+        x = x.view(x.size(0), self.seq_len, self.token_dim)
+        # x: [B, 100, 16]
+
+        # new--------
+        # B = x.size(0)
+        # queries = self.class_queries.expand(B, -1, -1)
+        # queries: [B, 8, 16]
+        # -------------
+
+        attn_out, attn_weights = self.attn(x, x, x)
+        # attn_out, attn_weights = self.attn(
+        #     query=queries,
+        #     key=x,
+        #     value=x
+        # )
+        x = self.norm(x + attn_out)
+
+        # new ----------
+        # logits = torch.cat([
+        #     head(attn_out[:, i, :])
+        #     for i, head in enumerate(self.class_heads)
+        # ], dim=1)
+        # new ----------------
+
+        # pool sequence into one vector
+        x = x.mean(dim=1)
+        # x: [B, 16]
+
+
+        logits = torch.cat([head(x) for head in self.class_heads], dim=1)
+        # logits: [B, 8]
+
+        return logits
+
+
+'''
+what we want to do:
+1. lower dimensions of T1 and T2 PFMs.
+2. attention between them
+3. fully connected to classify
+'''
+import torch
+import torch.nn as nn
+
+class TwoModalAttentionClassifier(nn.Module):
+    def __init__(self, input_dim=800, embed_dim=256, num_heads=2, hidden_dim=256, num_classes=8, dropout = 0.3): #embed was 128
+        super().__init__()
+
+        self.downsample1 = nn.Sequential(
+            # nn.Dropout(dropout), #added
+            nn.Linear(input_dim, embed_dim),
+            nn.ReLU(),
+            nn.LayerNorm(embed_dim)
+        )
+
+        self.downsample2 = nn.Sequential(
+            # nn.Dropout(dropout), #added
+            nn.Linear(input_dim, embed_dim),
+            nn.ReLU(),
+            nn.LayerNorm(embed_dim)
+        )
+
+        self.attention = nn.MultiheadAttention(
+            embed_dim=embed_dim,
+            num_heads=num_heads,
+            batch_first=True,
+            dropout=dropout
+        )
+
+        self.mlp = nn.Sequential(
+            # nn.Linear(2 * embed_dim, hidden_dim),
+            # nn.ReLU(),
+            # nn.Dropout(0.2),
+            nn.Linear(2*embed_dim, num_classes) #shorten it to avoid overfitting
+        )
+
+    def forward(self, x1, x2):
+        # x1, x2: [B, 800]
+
+        z1 = self.downsample1(x1)  # [B, D]
+        z2 = self.downsample2(x2)  # [B, D]
+
+        z = torch.stack([z1, z2], dim=1)  # [B, 2, D]
+
+        attended, attn_weights = self.attention(z, z, z)
+        # attended: [B, 2, D]
+
+        fused = attended.reshape(attended.size(0), -1)  # [B, 2D]
+
+        logits = self.mlp(fused)  # [B, 8]
+
+        return logits
+
+class FeatureAttentionClassifier(nn.Module):
+    def __init__(self, input_dim=800, embed_dim=128, token_dim=32,
+                 num_heads=2, hidden_dim=256, num_classes=8, dropout= 0.3):
+        super().__init__()
+
+        self.downsample1 = nn.Sequential(
+            nn.Linear(input_dim, embed_dim),
+            nn.ReLU(),
+            nn.LayerNorm(embed_dim)
+        )
+
+        self.downsample2 = nn.Sequential(
+            nn.Linear(input_dim, embed_dim),
+            nn.ReLU(),
+            nn.LayerNorm(embed_dim)
+        )
+
+        # Turn each scalar feature into a token embedding
+        self.feature_embed = nn.Linear(1, token_dim)
+
+        self.attention = nn.MultiheadAttention(
+            embed_dim=token_dim,
+            num_heads=num_heads,
+            batch_first=True,
+            dropout= dropout
+        )
+
+        self.mlp = nn.Sequential(
+            nn.Linear(2 * embed_dim * token_dim, hidden_dim),
+            nn.ReLU(),
+            nn.Dropout(0.2),
+            nn.Linear(hidden_dim, num_classes)
+        )
+
+    def forward(self, x1, x2):
+        # x1, x2: [B, 800]
+
+        z1 = self.downsample1(x1)  # [B, D]
+        z2 = self.downsample2(x2)  # [B, D]
+
+        z = torch.cat([z1, z2], dim=1)  # [B, 2D]
+
+        tokens = z.unsqueeze(-1)        # [B, 2D, 1]
+        tokens = self.feature_embed(tokens)  # [B, 2D, token_dim]
+
+        attended, attn_weights = self.attention(tokens, tokens, tokens)
+        # attended: [B, 2D, token_dim]
+        # attn_weights: [B, 2D, 2D]
+
+        fused = attended.reshape(attended.size(0), -1)
+        # [B, 2D * token_dim]
+
+        logits = self.mlp(fused)  # [B, 8]
+
+        return logits

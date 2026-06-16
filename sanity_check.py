@@ -148,25 +148,101 @@
 #     sitk.WriteImage(resampled, str(out_path))
 #     print(f"Wrote: {out_path}")
 
-import SimpleITK as sitk
-import numpy as np
-from pathlib import Path
+# import SimpleITK as sitk
+# import numpy as np
+# from pathlib import Path
+#
+# label_path = "/argusdata4/sarah.teitz/nnUnet/nnUNet_raw/Dataset013_EPIT1/labelsTr/SRMM000002244762.nii.gz"
+#
+# img = sitk.ReadImage(label_path)
+# arr = sitk.GetArrayFromImage(img)
+#
+# # convert to int
+# arr = arr.astype(np.int64)
+#
+# # fix invalid label (8 → 0)
+# arr[arr == 8] = 0
+#
+# print("New labels:", np.unique(arr))
+#
+# fixed_img = sitk.GetImageFromArray(arr)
+# fixed_img.CopyInformation(img)
+#
+# # sitk.WriteImage(fixed_img, label_path)
+# import pandas as pd
+# import numpy as np
+# from iterstrat.ml_stratifiers import MultilabelStratifiedShuffleSplit
+# import nibabel as nib            # or SimpleITK if you prefer
+# from pathlib import Path
+# import pickle
+# from sklearn.model_selection import StratifiedKFold
+# df = pd.read_csv("/argusdata4/sarah.teitz/data/classification/t1_ileum_filtered_labels.csv")
+# df = df.set_index("accession_number")          # index is now patient_id
+# patient_ids = df.index.to_list()         # ["S001","S002",...]
+# labels      = df.iloc[:, :].values.astype(np.float32)  # shape (N, C)
+# print(len(labels[0]))
+#
+# # === 2) Stratified split (multi-label) ===
+# X = np.array(patient_ids)
+# Y = labels
+#
+# skf = StratifiedKFold(n_splits=5, shuffle=True, random_state=0)
+#
+# splits = {"folds": []}
+#
+# # Generate the splits and store them in the 'splits' dictionary
+# for fold, (train_idx, val_idx) in enumerate(skf.split(X, Y.argmax(axis=1))):  # Use argmax to handle multi-label
+#     print(f"Processing fold {fold + 1}")
+#
+#     # Get the training and validation data for this fold
+#     val_X, val_Y = X[val_idx], Y[val_idx]
+#
+#     # Get the training data by excluding the validation set
+#     train_X, train_Y = X[train_idx], Y[train_idx]
+#
+#     # Store each fold's splits (train, val)
+#     fold_data = {
+#         "train": (train_X, train_Y),
+#         "val": (val_X, val_Y),
+#     }
+#
+#     splits["folds"].append(fold_data)
+#
+# with open('/argusdata4/sarah.teitz/data/classification/t1_splits_5folds.pkl', 'wb') as f:
+#     pickle.dump(splits, f)
 
-label_path = "/argusdata4/sarah.teitz/nnUnet/nnUNet_raw/Dataset013_EPIT1/labelsTr/SRMM000002244762.nii.gz"
+import pandas as pd
+from scipy.stats import f_oneway, kruskal
 
-img = sitk.ReadImage(label_path)
-arr = sitk.GetArrayFromImage(img)
+df = pd.read_csv("/argusdata4/sarah.teitz/data/classification/t1_t2_ileum_filtered_labels.csv")
 
-# convert to int
-arr = arr.astype(np.int64)
+labels = df.drop(columns=["accession_number"])
 
-# fix invalid label (8 → 0)
-arr[arr == 8] = 0
+cooccur = labels.T.dot(labels)
 
-print("New labels:", np.unique(arr))
+print(cooccur)
 
-fixed_img = sitk.GetImageFromArray(arr)
-fixed_img.CopyInformation(img)
+corr = labels.corr()
 
-sitk.WriteImage(fixed_img, label_path)
+print(corr.round(2))
+
+from scipy.stats import chi2_contingency
+import itertools
+
+for a, b in itertools.combinations(labels.columns, 2):
+    table = pd.crosstab(labels[a], labels[b])
+
+    chi2, p, _, _ = chi2_contingency(table)
+
+    if p < 0.0001:
+        print(f"{a} <-> {b}: p={p:.4g}")
+
+from sklearn.metrics import mutual_info_score
+import itertools
+
+for a, b in itertools.combinations(labels.columns, 2):
+    mi = mutual_info_score(labels[a], labels[b])
+
+    if mi > 0.15:
+        print(f"{a} <-> {b}: MI={mi:.4f}")
 
