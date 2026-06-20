@@ -21,7 +21,7 @@ parser.add_argument('--batch_size', type=int, default=1, help='batch_size of dat
 parser.add_argument('--spacing', type=float, default= [2,2,5.5], nargs="+", help= '[H, W, D]')
 parser.add_argument('--gpu', type=str, default='3', help='GPU to use')
 parser.add_argument('--feature_maps', type = int, default= 32, help='how many feature maps as the output of DINOv3')
-parser.add_argument('--simple_pooling', type=bool, default=False, help='if to use average (True) or attention pooling(False)')
+# parser.add_argument('--simple_pooling', type=bool, default=False, help='if to use average (True) or attention pooling(False)')
 parser.add_argument('--T1_only', type=bool, default=False, help='if training single contrast with T1')
 parser.add_argument('--feature_map_levels', type=int, default= 6, help= 'how many levels of feature maps are we using')
 parser.add_argument('--if_modality', type=bool, default= True, help= 'should we have no modality weighting at all')
@@ -33,7 +33,7 @@ seg_dir = '/argusdata4/ang.a/EPI-IRN/AutoSegmentation/'
 T1_dir = '/argusdata4/ang.a/EPI-IRN/T1'
 pretrain_nnunet_path = "/argusdata4/naamagav/nnunet_finetune/original_results/Dataset001_MRI/nnUNetTrainer__nnUNetResEncUNetMPlans__3d_fullres" #trained in the lab
 pretrain_t1_nnunet_path = "/argusdata4/sarah.teitz/nnUnet/nnUNet_results/Dataset013_EPIT1/nnUNetTrainer__nnUNetPlans__3d_fullres" # trained based on t2 segmentations, t1 images
-Dino_path = '/tcmldrive/users/sarah.teitz/dinov3-vits16-pretrain-lvd1689m/' # small Dinov3 model
+# Dino_path = '/tcmldrive/users/sarah.teitz/dinov3-vits16-pretrain-lvd1689m/' # small Dinov3 model
 
 # load data split and paths
 if args.labelnum== 6:
@@ -256,21 +256,9 @@ if __name__ == "__main__":
         elif model_name == 'GeM_classification':
             model = GeM_classification(pretrain_nnunet_path, pool_D, pool_H, pool_W, frozen_decoder, in_channels, num_classes).to(device)
             collate_multiples = (128, 128, 16)
-        # elif model_name == 'DINO_GeM_classification':
-        #     model = DINO_GeM_classification(Dino_path, feature_mps_num, in_channels).to(device)
-        #     collate_multiples = (16,16,16)
-        # elif model_name == 'MAE_classification':
-        #     model = MAE_classification(device, frozen_decoder, in_channels).to(device)
-        #     collate_multiples = (448,368,30)
-        # elif model_name == 'MAE_encoder':
-        #     model = MAE_encoder_classification(device, num_classes, simple_pooling).to(device)
-        #     collate_multiples = (1, 1, 1)
         elif model_name == 'nnUnet_encoder':
             model = nnUnet_encoder_classification(pretrain_nnunet_path, in_channels, num_classes).to(device)
             collate_multiples = (128, 128, 16)
-        # elif model_name == 'GWAP_classification':
-        #     model = nnUnet_GWAP_classification(pretrain_nnunet_path, frozen_decoder, in_channels, num_classes ).to(device)
-        #     collate_multiples = (128, 128, 16)
         elif model_name == 'GEM_multiple_classification':
             if if_T1_only:
                 model = GEM_multiple_classification(pretrain_t1_nnunet_path, frozen_decoder, in_channels,

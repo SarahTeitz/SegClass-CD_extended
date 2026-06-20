@@ -455,7 +455,7 @@ class t1_t2_GEM_head(nn.Module):
     def __init__(self, in_channels, label_num, if_modality):
         super(t1_t2_GEM_head, self).__init__()
         self.GEM_head = t1_t2_GEM_classifier(in_channels, num_classes=label_num, if_modality = if_modality) # switch to T1_T2_divided_classification when necessary - some labels are contrast dependant
-        self.GEM_head_divided = T1_T2_divided_classification(in_channels)
+        # self.GEM_head_divided = T1_T2_divided_classification(in_channels)
     def forward(self, seg, t1_1, t1_2, t1_3,t1_4, t1_5, t2_1, t2_2, t2_3, t2_4, t2_5):
         downsampled_seg2 = F.max_pool3d(seg.float(), kernel_size=(1, 2, 2), stride=(1, 2, 2))
         downsampled_seg3 = F.max_pool3d(seg.float(), kernel_size=(1, 4, 4), stride=(1, 4, 4))
@@ -485,7 +485,7 @@ class t1_t2_GEM_classifier(nn.Module):
 
         self.learned_classification = LearnedModalityWeightedClassifier(in_channels, 256, num_classes) #learned modality
 
-        self.RealAttentionClassification = AttentionMultiHeadClassifier(num_classes=num_classes)
+        # self.RealAttentionClassification = AttentionMultiHeadClassifier(num_classes=num_classes)
 
         self.modality_atten = TwoModalAttentionClassifier(input_dim= in_channels//2, num_classes=num_classes)
         self.feature_atten = FeatureAttentionClassifier(input_dim= in_channels//2, num_classes=num_classes)
@@ -765,7 +765,7 @@ class LearnedModalityWeightedClassifier(nn.Module):
         return torch.cat(outputs, dim=1)
 
 class AttentionMultiHeadClassifier(nn.Module):
-    def __init__(self, num_classes=8, seq_len=50, token_dim=32, attn_heads=2, dropout=0.3): #new split
+    def __init__(self, num_classes=8, seq_len=25, token_dim=64, attn_heads=2, dropout=0.3): #new split
         super().__init__()
 
         assert seq_len * token_dim == 1600
@@ -842,7 +842,7 @@ import torch
 import torch.nn as nn
 
 class TwoModalAttentionClassifier(nn.Module):
-    def __init__(self, input_dim=800, embed_dim=256, num_heads=2, hidden_dim=256, num_classes=8, dropout = 0.3): #embed was 128
+    def __init__(self, input_dim=800, embed_dim=128, num_heads=2, hidden_dim=256, num_classes=8, dropout = 0.3): #embed was 128
         super().__init__()
 
         self.downsample1 = nn.Sequential(

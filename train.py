@@ -36,7 +36,7 @@ parser.add_argument('--gpu', type=str, default='3', help='GPU to use')
 parser.add_argument('--dilation', type=int, default=3, help= 'segmentation dilation')
 parser.add_argument('--spacing', type=float, default= [1,1,5.5], nargs="+", help= '[H, W, D]')
 parser.add_argument('--feature_maps', type = int, default= 32, help='how many feature maps as the output of DINOv3')
-parser.add_argument('--simple_pooling', type=bool, default=False, help='if to use average (True) or attention pooling(False)')
+# parser.add_argument('--simple_pooling', type=bool, default=False, help='if to use average (True) or attention pooling(False)')
 parser.add_argument('--T1_only', type=bool, default=False, help='if training single contrast with T1')
 parser.add_argument('--feature_map_levels', type=int, default= 6, help= 'how many levels of feature maps are we using')
 parser.add_argument('--if_modality', type=bool, default= True, help= 'should we have no modality weighting at all')
@@ -114,7 +114,7 @@ eps = 0.1
 permute_orientation =  (0,1,3,4,2) if 'MAE' in model_name else (0,1,4,2,3)
 in_channels = 1 if 'MAE' in model_name else 320 if model_name=='nnUnet_encoder' else 800 if model_name=='GEM_multiple_classification' else 1600 if model_name=='t1_t2_classification'or model_name == 't2_t2_classification' else 32 #used to be 800 for 5 feature maps
 num_workers = 2 if 'MAE' in model_name else 4
-simple_pooling = args.simple_pooling
+# simple_pooling = args.simple_pooling
 if_add_t1 = False
 if_T1_only = args.T1_only
 levels_num = args.feature_map_levels
