@@ -5,26 +5,24 @@ import os
 import sys
 from tqdm import tqdm
 from tensorboardX import SummaryWriter
-import torch.optim as optim
-from torch.optim.lr_scheduler import ReduceLROnPlateau, ExponentialLR
+from torch.optim.lr_scheduler import ExponentialLR
 import argparse
 import logging
 import torch
 from torch import nn
 import pickle
-from utilities import plot_and_save_losses, img_tranformations, make_subjects, pad_to_batch_max_collate, seed_all, seed_worker, grad_report, test_tranformations, MAE_tranformations, make_optimizer, label_weights
-from models import FPN_classification, GeM_classification,nnUnet_encoder_classification, GEM_multiple_classification, GEM_multiple_T1_T2_classification, GEM_levels_classification, GEM_multiple_T2_T2_classification
+from utilities import plot_and_save_losses, img_tranformations, make_subjects, pad_to_batch_max_collate, seed_all, seed_worker, test_tranformations, make_optimizer
+from models import GEM_multiple_classification, GEM_multiple_T1_T2_classification
 from validation import validation
 import torchio as tio
 import numpy as np
-from torch.utils.data import WeightedRandomSampler
 
 # args:
 print("ARGS:", sys.argv) # sanity check for arguments!
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--exp', type=str, default='', help='experiment name_name')
-parser.add_argument('--model', type=str, default='t1_t2_classification', help='model_name') # FPN_classification or DINO_classification  or GeM_classification
+parser.add_argument('--model', type=str, default='t1_t2_classification', help='model_name') #  GeM_classification
 parser.add_argument('--frozen_decoder', type=bool, default=False, help= 'is the decoder frozen or not')
 parser.add_argument('--max_epochs', type=int, default=20, help='maximum epochs to train') #try 200
 parser.add_argument('--batch_size', type=int, default=1, help='batch_size of data per gpu')
@@ -35,11 +33,12 @@ parser.add_argument('--accum_steps', type=int, default=8, help='how many micro-b
 parser.add_argument('--gpu', type=str, default='3', help='GPU to use')
 parser.add_argument('--dilation', type=int, default=3, help= 'segmentation dilation')
 parser.add_argument('--spacing', type=float, default= [1,1,5.5], nargs="+", help= '[H, W, D]')
-parser.add_argument('--feature_maps', type = int, default= 32, help='how many feature maps as the output of DINOv3')
+# parser.add_argument('--feature_maps', type = int, default= 32, help='how many feature maps as the output of DINOv3')
 # parser.add_argument('--simple_pooling', type=bool, default=False, help='if to use average (True) or attention pooling(False)')
 parser.add_argument('--T1_only', type=bool, default=False, help='if training single contrast with T1')
-parser.add_argument('--feature_map_levels', type=int, default= 6, help= 'how many levels of feature maps are we using')
+# parser.add_argument('--feature_map_levels', type=int, default= 6, help= 'how many levels of feature maps are we using')
 parser.add_argument('--if_modality', type=bool, default= True, help= 'should we have no modality weighting at all')
+parser.add_argument('--modality_type', type=str, default='attention', help='attention, non, linear or learned')
 
 args = parser.parse_args()
 
@@ -72,9 +71,6 @@ elif args.labelnum == 8:
 elif args.labelnum == 7:
     with open("/argusdata4/sarah.teitz/data/classification/t1_splits_5folds.pkl", 'rb') as f: # '/argusdata4/sarah.teitz/data/classification/ileum_thick_splits_5folds.pkl' for one class
         splits = pickle.load(f)
-# for overfitting on a small dataset:
-# with open('/argusdata4/sarah.teitz/data/classification/ileum_subset_singlefold.pkl', 'rb') as f:
-#     splits = pickle.load(f)
 
 # parameters:
 os.environ['CUDA_VISIBLE_DEVICES'] = args.gpu
@@ -88,37 +84,30 @@ else:
         # first visible GPU is index 0 from here on
         device = torch.device('cuda:0')
         torch.cuda.set_device(0)
-# device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 # type of model:
 model_name = args.model
 frozen_decoder = args.frozen_decoder
-# put here a line of if FPN_classification, then the parameters are: and if DINOv3, the parameters are...
 max_epochs = args.max_epochs
 base_lr = args.base_lr
 batch_size = args.batch_size
 num_classes = args.labelnum
 accum_steps =args.accum_steps
 dilation = args.dilation
-spacing = [1,1,5] if 'MAE' in model_name else args.spacing  # H, W, D
+spacing = args.spacing  # H, W, D
 label_map = {1:0, 3:0, 4:0, 5:0, 6:0, 7:2}
 pool_D, pool_H, pool_W = 32,128,128
-weighted_class = torch.tensor(1).to(device)# 6:torch.tensor([6.37,32.38,41.48,9.26,4.98,12.63]).to(device)# ileum only - all nine: [6.37,32.38,41.48,9.26,6.44,16.98,4.98,5.39,12.63]
+weighted_class = torch.tensor(1).to(device)# 6:torch.tensor([6.37,32.38,41.48,9.26,4.98,12.63]).to(device)# ileum only
 pos_weight = torch.tensor(1.364).to(device) if num_classes==1 else torch.tensor([2.025,14.379,18.698,3.396,1.364,4.996]).to(device) if num_classes==6 else torch.tensor([2.04,14.52,19.01,3.40,7.06,1.37,1.54,4.99]).to(device) if num_classes==8 else torch.tensor([2.04,14.52,3.40,7.06,1.37,1.54,4.99]).to(device)
 use_amp = False # AMP was what caused the exploding gradients in the overfitting run
-feature_mps_num = args.feature_maps
-# k_sample_points = torch.tensor([0, 7584, 4755, 1265, 2975, 624, 808, 1]).to(device)
-k_sample_points = torch.tensor([2048]).to(device)
-learn_disp = True
 eps = 0.1
-permute_orientation =  (0,1,3,4,2) if 'MAE' in model_name else (0,1,4,2,3)
-in_channels = 1 if 'MAE' in model_name else 320 if model_name=='nnUnet_encoder' else 800 if model_name=='GEM_multiple_classification' else 1600 if model_name=='t1_t2_classification'or model_name == 't2_t2_classification' else 32 #used to be 800 for 5 feature maps
-num_workers = 2 if 'MAE' in model_name else 4
-# simple_pooling = args.simple_pooling
+permute_orientation =  (0,1,4,2,3)
+in_channels =  800 if model_name=='GEM_multiple_classification' else 1600 #if model_name=='t1_t2_classification' #used to be 800 for 5 feature maps
+num_workers = 4
 if_add_t1 = False
 if_T1_only = args.T1_only
-levels_num = args.feature_map_levels
 if_modality = args.if_modality
+modality_type = args.modality_type
 
 if __name__ == "__main__":
     # make logger file
@@ -148,56 +137,22 @@ if __name__ == "__main__":
             os.makedirs(fold_path)
 
         # model:
-        if model_name == 'FPN_classification':
-            model = FPN_classification(pretrain_nnunet_path, pool_D, pool_H, pool_W, frozen_decoder, k_sample_points, device, learn_disp = learn_disp).to(device)
-            collate_multiples = (128,128,16)
-        elif model_name == 'GeM_classification':
-            model = GeM_classification(pretrain_nnunet_path, pool_D, pool_H, pool_W, frozen_decoder, in_channels, num_classes).to(device)
-            collate_multiples = (128, 128, 16)
-        # elif model_name == 'DINO_classification':
-        #     model = DINO_classification(pool_D, pool_H, pool_W, Dino_path, feature_mps_num).to(device)
-        #     collate_multiples = (16,16,16)
-        # elif model_name == 'DINO_GeM_classification':
-        #     model = DINO_GeM_classification(Dino_path, feature_mps_num, in_channels).to(device)
-        #     collate_multiples = (16,16,16)
-        # elif model_name == 'MAE_classification':
-        #     model = MAE_classification(device, frozen_decoder, in_channels).to(device)
-        #     collate_multiples = (448,368,30)
-        # elif model_name == 'MAE_encoder':
-        #     # os.environ["MPLBACKEND"] = "Agg"  # must be set before importing pyplot anywhere
-        #     model = MAE_encoder_classification(device, num_classes, simple_pooling).to(device)
-        #     collate_multiples = (1, 1, 1) # 28,23,2 (448,368,30)
-        elif model_name == 'nnUnet_encoder':
-            model = nnUnet_encoder_classification(pretrain_nnunet_path, in_channels, num_classes).to(device)
-            collate_multiples = (128, 128, 16)
-        # elif model_name == 'GWAP_classification':
-        #     model = nnUnet_GWAP_classification(pretrain_nnunet_path, frozen_decoder, in_channels, num_classes ).to(device)
-        #     collate_multiples = (128, 128, 16)
-        elif model_name == 'GEM_multiple_classification':
+        if model_name == 'GEM_multiple_classification':
             if if_T1_only:
                 model = GEM_multiple_classification(pretrain_t1_nnunet_path, frozen_decoder, in_channels, num_classes).to(device)
             else:
                 model = GEM_multiple_classification(pretrain_nnunet_path, frozen_decoder, in_channels, num_classes).to(device)
             collate_multiples = (128, 128, 16)
-        elif model_name == 'levels_classification':
-            model = GEM_levels_classification(pretrain_nnunet_path, frozen_decoder, levels_num, num_classes).to(device)
-            collate_multiples = (128, 128, 16)
         elif model_name == 't1_t2_classification':
-            model = GEM_multiple_T1_T2_classification(pretrain_nnunet_path, pretrain_t1_nnunet_path, frozen_decoder, in_channels, num_classes, if_modality=if_modality).to(device)
-            collate_multiples = (128, 128, 16)
-            if_add_t1 = True
-        elif model_name == 't2_t2_classification':
-            model = GEM_multiple_T2_T2_classification(pretrain_nnunet_path, frozen_decoder,
-                                                      in_channels, num_classes).to(device)
+            model = GEM_multiple_T1_T2_classification(pretrain_nnunet_path, pretrain_t1_nnunet_path, frozen_decoder, in_channels, num_classes, if_modality=if_modality, modality_type= modality_type).to(device)
             collate_multiples = (128, 128, 16)
             if_add_t1 = True
 
+
         # transforms:
-        train_transform = MAE_tranformations(spacing=spacing, label_map=label_map,
-                                             dilation=dilation) if 'MAE' in model_name else img_tranformations(
+        train_transform = img_tranformations(
             spacing=spacing, label_map=label_map, dilation=dilation, if_add_t1=if_add_t1)
-        valid_transform = MAE_tranformations(spacing=spacing, label_map=label_map,
-                                             dilation=dilation) if 'MAE' in model_name else test_tranformations(
+        valid_transform = test_tranformations(
             spacing=spacing, label_map=label_map, dilation=dilation, if_add_t1=if_add_t1)
 
         #check model:
@@ -214,17 +169,6 @@ if __name__ == "__main__":
 
         train_data = tio.SubjectsDataset(train_subjects, transform=train_transform)
         val_data = tio.SubjectsDataset(val_subjects, transform=valid_transform)
-
-        # # weighted sampling:
-        # sample_weights = label_weights(train_labels)
-        #
-        #
-        # sampler = WeightedRandomSampler(
-        #     weights=torch.as_tensor(sample_weights, dtype=torch.double),
-        #     num_samples=len(sample_weights),  # draws per epoch
-        #     replacement=True  # typical for oversampling
-        # )
-        # # remember to turn AP in validation to macro, shuffle to false and sampler to sampler.
 
         # Dataloader:
         train_loader = tio.SubjectsLoader(train_data, batch_size=batch_size, num_workers=num_workers, pin_memory=True,shuffle=True,collate_fn=lambda b: pad_to_batch_max_collate(b, ref_key='t2', multiples=collate_multiples), generator=g, worker_init_fn=seed_worker)
@@ -257,7 +201,6 @@ if __name__ == "__main__":
                         t1_img_batch = batch ['t1'].permute(*permute_orientation) # shape [B, 1, D, H, W] for nnUnet, [B, 1, W, D, H] for MAE
                         t1 = t1_img_batch.to(device)
                     y_batch = batch['class_label']  # shape [B, num_classes]
-                    # print(torch.unique(seg_batch))
 
                     # safety - in case my label gets lost during the augmentations:
                     seg_int = seg_batch.to(torch.long)
@@ -265,8 +208,6 @@ if __name__ == "__main__":
                     if not has_label2:
                         print('missing ileum')
                         continue
-                    # if seg_batch.shape != (1,1,368, 30, 448):
-                    #     print(seg_batch.shape)
 
                     img, segment, y = img_batch.to(device),seg_batch.to(device), y_batch.to(device)
                     y_smooth = y * (1 - eps) + (1 - y) * eps
@@ -276,7 +217,6 @@ if __name__ == "__main__":
                     else:
                         y_pred, _ = model(img, segment)
                     loss = class_loss(y_pred, y_smooth)/accum_steps
-                    # print(loss.item())
 
                     running_loss += loss.item()
 
@@ -347,12 +287,6 @@ if __name__ == "__main__":
         fold_scores_np = np.asarray(fold_scores)
         mean_score = fold_scores_np.mean()
         std_score = fold_scores_np.std()
-
-
-
-
-
-        # deal with the 5 fold validation
 
     writer.close()
 

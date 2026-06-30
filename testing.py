@@ -1,11 +1,11 @@
 import os
 import numpy as np
-from models import FPN_classification, GeM_classification, nnUnet_encoder_classification, GEM_multiple_classification, GEM_multiple_T1_T2_classification, GEM_levels_classification, GEM_multiple_T2_T2_classification
+from models import GEM_multiple_classification, GEM_multiple_T1_T2_classification
 import argparse
 import pickle
 import torch
 import torchio as tio
-from utilities import make_subjects, test_tranformations, pad_to_batch_max_collate, MAE_tranformations
+from utilities import make_subjects, test_tranformations, pad_to_batch_max_collate
 from sklearn.metrics import precision_recall_fscore_support, multilabel_confusion_matrix, cohen_kappa_score, average_precision_score
 import pandas as pd
 from pathlib import Path
@@ -19,12 +19,11 @@ parser.add_argument('--labelnum', type=int, default=9, help='trained samples')
 parser.add_argument('--dilation', type=int, default=3, help= 'segmentation dilation')
 parser.add_argument('--batch_size', type=int, default=1, help='batch_size of data per gpu')
 parser.add_argument('--spacing', type=float, default= [2,2,5.5], nargs="+", help= '[H, W, D]')
-parser.add_argument('--gpu', type=str, default='3', help='GPU to use')
-parser.add_argument('--feature_maps', type = int, default= 32, help='how many feature maps as the output of DINOv3')
+parser.add_argument('--gpu', type=str, default='2', help='GPU to use')
 # parser.add_argument('--simple_pooling', type=bool, default=False, help='if to use average (True) or attention pooling(False)')
 parser.add_argument('--T1_only', type=bool, default=False, help='if training single contrast with T1')
-parser.add_argument('--feature_map_levels', type=int, default= 6, help= 'how many levels of feature maps are we using')
 parser.add_argument('--if_modality', type=bool, default= True, help= 'should we have no modality weighting at all')
+parser.add_argument('--modality_type', type=str, default='attention', help='attention, non, linear or learned')
 args = parser.parse_args()
 
 # path:
@@ -75,18 +74,16 @@ num_classes = args.labelnum
 model_name = args.model
 frozen_decoder = args.frozen_decoder
 dilation = args.dilation
-spacing = [1,1,5] if 'MAE' in model_name else args.spacing  # H, W, D
+spacing = args.spacing  # H, W, D
 if_add_t1 = False
 label_map = {1:0, 3:0, 4:0, 5:0, 6:0, 7:2}
 pool_D, pool_H, pool_W = 32, 128,128
-feature_mps_num = args.feature_maps
-k_sample_points = torch.tensor([2048]).to(device)
 learn_disp = True
-permute_orientation =  (0,1,3,4,2) if 'MAE' in model_name else (0,1,4,2,3)
-in_channels = 1 if 'MAE' in model_name else 320 if model_name=='nnUnet_encoder' else 800 if model_name=='GEM_multiple_classification' else 1600 if model_name=='t1_t2_classification'or model_name == 't2_t2_classification' else 32 #used to be 800 for 5 feature mapssimple_pooling = args.simple_pooling
+permute_orientation =  (0,1,4,2,3)
+in_channels =  800 if model_name=='GEM_multiple_classification' else 1600 #if model_name=='t1_t2_classification'  #used to be 800 for 5 feature mapssimple_pooling = args.simple_pooling
 if_T1_only = args.T1_only
-levels_num = args.feature_map_levels
 if_modality = args.if_modality
+modality_type = args.modality_type
 
 
 def youden_thresholds(y_true_bin: np.ndarray, y_score: np.ndarray) -> np.ndarray:
@@ -221,25 +218,25 @@ def per_label_metrics(y_true, y_pred, class_names=None, threshold=None):
         "micro_f1": float(micro_f1),
         "micro_cohen_kappa": float(micro_kappa),
     }])
-    return df_micro, {"kappa_macro": kappa_macro}
+    # return df_micro, {"kappa_macro": kappa_macro}
     #-------------------
 
-    # # build dataframe WITHOUT setting index (avoids length-mismatch headaches)
-    # df = pd.DataFrame(
-    #     {
-    #         "class": names,
-    #         "support": supp,
-    #         "precision(PPV)": p,
-    #         "recall(sensitivity)": r,
-    #         "NPV": npv,
-    #         "cohen_kappa": kappas,
-    #         "auprc": auprc,
-    #         "f1": f1,
-    #         "threshold": threshold
-    #     }
-    # )
-    #
-    # return df, {"kappa_macro": kappa_macro}
+    # build dataframe WITHOUT setting index (avoids length-mismatch headaches)
+    df = pd.DataFrame(
+        {
+            "class": names,
+            "support": supp,
+            "precision(PPV)": p,
+            "recall(sensitivity)": r,
+            "NPV": npv,
+            "cohen_kappa": kappas,
+            "auprc": auprc,
+            "f1": f1,
+            "threshold": threshold
+        }
+    )
+
+    return df, df_micro,{"kappa_macro": kappa_macro}
 
 
 if __name__ == "__main__":
@@ -251,15 +248,8 @@ if __name__ == "__main__":
         best_model_path = os.path.join(fold_path, '{}_best_model.pth'.format(args.model))
 
         # model:
-        if model_name == 'FPN_classification':
-            model = FPN_classification(pretrain_nnunet_path, pool_D, pool_H, pool_W, frozen_decoder, k_sample_points, device, learn_disp = learn_disp).to(device)
-        elif model_name == 'GeM_classification':
-            model = GeM_classification(pretrain_nnunet_path, pool_D, pool_H, pool_W, frozen_decoder, in_channels, num_classes).to(device)
-            collate_multiples = (128, 128, 16)
-        elif model_name == 'nnUnet_encoder':
-            model = nnUnet_encoder_classification(pretrain_nnunet_path, in_channels, num_classes).to(device)
-            collate_multiples = (128, 128, 16)
-        elif model_name == 'GEM_multiple_classification':
+
+        if model_name == 'GEM_multiple_classification':
             if if_T1_only:
                 model = GEM_multiple_classification(pretrain_t1_nnunet_path, frozen_decoder, in_channels,
                                                     num_classes).to(device)
@@ -267,26 +257,22 @@ if __name__ == "__main__":
                 model = GEM_multiple_classification(pretrain_nnunet_path, frozen_decoder, in_channels, num_classes).to(
                     device)
             collate_multiples = (128, 128, 16)
-        elif model_name == 'levels_classification':
-            model = GEM_levels_classification(pretrain_nnunet_path, frozen_decoder, levels_num, num_classes).to(device)
-            collate_multiples = (128, 128, 16)
+
         elif model_name == 't1_t2_classification':
-            model = GEM_multiple_T1_T2_classification(pretrain_nnunet_path,pretrain_t1_nnunet_path, frozen_decoder, in_channels, num_classes, if_modality).to(device)
-            collate_multiples = (128, 128, 16)
-            if_add_t1 = True
-        elif model_name == 't2_t2_classification':
-            model = GEM_multiple_T2_T2_classification(pretrain_nnunet_path, frozen_decoder,
-                                                      in_channels, num_classes).to(device)
+            model = GEM_multiple_T1_T2_classification(pretrain_nnunet_path,pretrain_t1_nnunet_path, frozen_decoder, in_channels, num_classes, if_modality, modality_type).to(device)
             collate_multiples = (128, 128, 16)
             if_add_t1 = True
 
 
-        model.load_state_dict(torch.load(best_model_path), strict=False)
+
+        result = model.load_state_dict(torch.load(best_model_path), strict=False) # add in result and: print("Missing:", result.missing_keys) print("Unexpected:", result.unexpected_keys)
+        print("Missing:", result.missing_keys)
+        print("Unexpected:", result.unexpected_keys)
         model.eval()
 
+
         #bring the data + transformations:
-        transform = MAE_tranformations(spacing=spacing, label_map=label_map,
-                                       dilation=dilation) if 'MAE' in model_name else test_tranformations(
+        transform = test_tranformations(
             spacing=spacing, label_map=label_map, dilation=dilation, if_add_t1=if_add_t1)
         test_ids, test_labels = fold['val']
         test_subjects = make_subjects(test_ids, test_labels, seg_dir, T1_dir, if_add_t1, if_T1_only)
@@ -353,7 +339,7 @@ if __name__ == "__main__":
                            ]
         elif num_classes == 1:
             class_names = ['Ileum wall thickness']
-        df, kappa_macro = per_label_metrics(y_true, y_score, class_names=class_names, threshold=threshold)
+        df, df_micro,  kappa_macro = per_label_metrics(y_true, y_score, class_names=class_names, threshold=threshold)
         # [  # 'Ileum inflammation',
         #     # 'Ileum fistula',
         #     # 'Ileum mesenteric edema OR fat stranding',
@@ -366,8 +352,8 @@ if __name__ == "__main__":
         # ]
 
         print(f'kappa_macro: {kappa_macro}')
-        # df.to_csv(f"{snapshot_path}/fold_{fold_num}/metrics.csv", index=False) #add this in!!!!!
-        df.to_csv(f"{snapshot_path}/fold_{fold_num}/micro.csv", index=False)  # add this in!!!!!
+        df.to_csv(f"{snapshot_path}/fold_{fold_num}/metrics1.csv", index=False) #add this in!!!!!
+        df_micro.to_csv(f"{snapshot_path}/fold_{fold_num}/micro1.csv", index=False)  # add this in!!!!!
 
     # get the mean and std for all the folds:
     excel_name = "metrics.csv"  # same name in each fold
@@ -376,8 +362,8 @@ if __name__ == "__main__":
 
 
     snapshot_path = Path(snapshot_path)
-    # files = sorted(snapshot_path.glob("fold_*/metrics.csv"))
-    files = sorted(snapshot_path.glob("fold_*/micro.csv"))
+    files = sorted(snapshot_path.glob("fold_*/metrics.csv"))
+    files_micro = sorted(snapshot_path.glob("fold_*/micro.csv"))
     print("Found files:")
     for f in files:
         print(" ", f)
@@ -387,60 +373,66 @@ if __name__ == "__main__":
 
 
 
-    # # ---- 1) Read each fold file ----
-    # dfs = []
-    # fold_names = []
-    #
-    # for f in files:
-    #     fold_name = f.parent.name
-    #     fold_names.append(fold_name)
-    #
-    #     df = pd.read_csv(f)  # add sheet_name=... if needed
-    #     if class_col not in df.columns:
-    #         raise ValueError(f"'{class_col}' column not found in {f}. Columns: {list(df.columns)}")
-    #
-    #     df = df.set_index(class_col)
-    #
-    #     # Keep only numeric metric columns (avoid issues with text columns)
-    #     df = df.select_dtypes(include=[np.number])
-    #
-    #     dfs.append(df)
-    #
-    # # ---- 2) Stack folds: (fold, class) index ----
-    # all_folds = pd.concat(dfs, keys=fold_names, names=["fold", "class"])
-    #
-    # # ---- 3) Compute mean and std over folds for each class ----
-    # mean_df = all_folds.groupby("class", sort=False).mean(numeric_only=True)
-    # std_df = all_folds.groupby("class", sort=False).std(ddof=1, numeric_only=True)  # sample std
-    #
-    # # ---- 4) Build "mean ± std" table (strings) ----
-    # combined = mean_df.copy()
-    # for col in combined.columns:
-    #     combined[col] = (
-    #             mean_df[col].round(3).astype(str)
-    #             + " ± "
-    #             + std_df[col].round(3).astype(str)
-    #     )
-    #
-    # combined = combined.reset_index()  # bring class back as a column
-    #
-    # # ---- 5) Export to Excel ----
-    # out_path = snapshot_path / out_name
-    # combined.to_csv(out_path, index=False, encoding="utf-8-sig")
-    #
-    # print(f"\nSaved: {out_path}")
-
+    # ---- 1) Read each fold file ----
     dfs = []
+    fold_names = []
+
     for f in files:
+        fold_name = f.parent.name
+        fold_names.append(fold_name)
+
+        df = pd.read_csv(f)  # add sheet_name=... if needed
+        if class_col not in df.columns:
+            raise ValueError(f"'{class_col}' column not found in {f}. Columns: {list(df.columns)}")
+
+        df = df.set_index(class_col)
+
+        # Keep only numeric metric columns (avoid issues with text columns)
+        df = df.select_dtypes(include=[np.number])
+
+        dfs.append(df)
+
+    # ---- 2) Stack folds: (fold, class) index ----
+    all_folds = pd.concat(dfs, keys=fold_names, names=["fold", "class"])
+
+    # ---- 3) Compute mean and std over folds for each class ----
+    mean_df = all_folds.groupby("class", sort=False).mean(numeric_only=True)
+    std_df = all_folds.groupby("class", sort=False).std(ddof=1, numeric_only=True)  # sample std
+
+    # ---- 4) Build "mean ± std" table (strings) ----
+    combined = mean_df.copy()
+    for col in combined.columns:
+        combined[col] = (
+                mean_df[col].round(3).astype(str)
+                + " ± "
+                + std_df[col].round(3).astype(str)
+        )
+
+    combined = combined.reset_index()  # bring class back as a column
+
+    # ---- 5) Export to Excel ----
+    out_path = snapshot_path / out_name
+    combined.to_csv(out_path, index=False, encoding="utf-8-sig")
+
+    print(f"\nSaved: {out_path}")
+
+    for f in files_micro:
+        print(" ", f)
+
+    if not files_micro:
+        raise FileNotFoundError(f"No files found matching */{excel_name} under {snapshot_path}")
+
+    df_micro = []
+    for f in files_micro:
         fold_name = f.parent.name
 
         df = pd.read_csv(f)
 
         # if the file has exactly one row of micro metrics
         df["fold"] = fold_name
-        dfs.append(df)
+        df_micro.append(df)
 
-    all_micro = pd.concat(dfs, ignore_index=True)
+    all_micro = pd.concat(df_micro, ignore_index=True)
 
     # keep only numeric metric columns
     metric_cols = all_micro.select_dtypes(include=[np.number]).columns
