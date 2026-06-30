@@ -70,9 +70,9 @@ class multiple_featuremaps_GEM_classification(nn.Module):
 
 
 class t1_t2_GEM_head(nn.Module):
-    def __init__(self, in_channels, label_num, if_modality, modality_type):
+    def __init__(self, in_channels, label_num, modality_type):
         super(t1_t2_GEM_head, self).__init__()
-        self.GEM_head = t1_t2_GEM_classifier(in_channels, num_classes=label_num, if_modality = if_modality, modality_type=modality_type)
+        self.GEM_head = t1_t2_GEM_classifier(in_channels, num_classes=label_num, modality_type=modality_type)
     def forward(self, seg, t1_1, t1_2, t1_3,t1_4, t1_5, t2_1, t2_2, t2_3, t2_4, t2_5):
         downsampled_seg2 = F.max_pool3d(seg.float(), kernel_size=(1, 2, 2), stride=(1, 2, 2))
         downsampled_seg3 = F.max_pool3d(seg.float(), kernel_size=(1, 4, 4), stride=(1, 4, 4))
@@ -84,10 +84,9 @@ class t1_t2_GEM_head(nn.Module):
 
 
 class t1_t2_GEM_classifier(nn.Module):
-    def __init__(self, in_channels, num_classes=1, p_init=3.0, if_modality = False, modality_type = ''):
+    def __init__(self, in_channels, num_classes=1, p_init=3.0, modality_type = ''):
         super(t1_t2_GEM_classifier, self).__init__()
         self.modality_type = modality_type
-        self.if_modality = if_modality
         self.t1pool1 = MaskedGeMPool(p=p_init)
         self.t1pool2 = MaskedGeMPool(p=p_init)
         self.t1pool3 = MaskedGeMPool(p=p_init)

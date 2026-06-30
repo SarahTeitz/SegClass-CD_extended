@@ -22,7 +22,6 @@ parser.add_argument('--spacing', type=float, default= [2,2,5.5], nargs="+", help
 parser.add_argument('--gpu', type=str, default='2', help='GPU to use')
 # parser.add_argument('--simple_pooling', type=bool, default=False, help='if to use average (True) or attention pooling(False)')
 parser.add_argument('--T1_only', type=bool, default=False, help='if training single contrast with T1')
-parser.add_argument('--if_modality', type=bool, default= True, help= 'should we have no modality weighting at all')
 parser.add_argument('--modality_type', type=str, default='attention', help='attention, non, linear or learned')
 args = parser.parse_args()
 
@@ -82,7 +81,6 @@ learn_disp = True
 permute_orientation =  (0,1,4,2,3)
 in_channels =  800 if model_name=='GEM_multiple_classification' else 1600 #if model_name=='t1_t2_classification'  #used to be 800 for 5 feature mapssimple_pooling = args.simple_pooling
 if_T1_only = args.T1_only
-if_modality = args.if_modality
 modality_type = args.modality_type
 
 
@@ -259,15 +257,15 @@ if __name__ == "__main__":
             collate_multiples = (128, 128, 16)
 
         elif model_name == 't1_t2_classification':
-            model = GEM_multiple_T1_T2_classification(pretrain_nnunet_path,pretrain_t1_nnunet_path, frozen_decoder, in_channels, num_classes, if_modality, modality_type).to(device)
+            model = GEM_multiple_T1_T2_classification(pretrain_nnunet_path,pretrain_t1_nnunet_path, frozen_decoder, in_channels, num_classes,modality_type).to(device)
             collate_multiples = (128, 128, 16)
             if_add_t1 = True
 
 
 
-        result = model.load_state_dict(torch.load(best_model_path), strict=False) # add in result and: print("Missing:", result.missing_keys) print("Unexpected:", result.unexpected_keys)
-        print("Missing:", result.missing_keys)
-        print("Unexpected:", result.unexpected_keys)
+        model.load_state_dict(torch.load(best_model_path), strict=False) # add in result and: print("Missing:", result.missing_keys) print("Unexpected:", result.unexpected_keys)
+        # print("Missing:", result.missing_keys)
+        # print("Unexpected:", result.unexpected_keys)
         model.eval()
 
 

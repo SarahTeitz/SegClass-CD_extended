@@ -17,11 +17,11 @@ class GEM_multiple_classification(nn.Module):
         return classification, feature_maps1
 
 class GEM_multiple_T1_T2_classification(nn.Module):
-    def __init__(self, nnunet_pathway_t2, nnunet_pathway_t1, frozen_decoder, in_channels,label_num, if_modality, modality_type):
+    def __init__(self, nnunet_pathway_t2, nnunet_pathway_t1, frozen_decoder, in_channels,label_num, modality_type):
         super(GEM_multiple_T1_T2_classification, self).__init__()
         self.nnunet_feature_maps1 = nnUnet_feature_maps_multiple(nnunet_pathway_t1, frozen_decoder)
         self.nnunet_feature_maps2 = nnUnet_feature_maps_multiple(nnunet_pathway_t2, frozen_decoder)
-        self.GEM_head = t1_t2_GEM_head(in_channels, label_num, if_modality=if_modality, modality_type= modality_type)
+        self.GEM_head = t1_t2_GEM_head(in_channels, label_num, modality_type)
 
 
     def forward(self, t1, t2, seg):

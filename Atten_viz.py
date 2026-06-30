@@ -42,11 +42,10 @@ parser.add_argument('--dilation', type=int, default=3, help= 'segmentation dilat
 parser.add_argument('--batch_size', type=int, default=1, help='batch_size of data per gpu')
 parser.add_argument('--spacing', type=float, default= [1,1,5.5], nargs="+", help= '[H, W, D]')
 parser.add_argument('--gpu', type=str, default='3', help='GPU to use')
-parser.add_argument('--feature_maps', type = int, default= 32, help='how many feature maps as the output of DINOv3')
 # parser.add_argument('--simple_pooling', type=bool, default=False, help='if to use average (True) or attention pooling(False)')
 parser.add_argument('--T1_only', type=bool, default=False, help='if training single contrast with T1')
-parser.add_argument('--feature_map_levels', type=int, default= 6, help= 'how many levels of feature maps are we using')
-parser.add_argument('--if_modality', type=bool, default= True, help= 'should we have no modality weighting at all')
+parser.add_argument('--modality_type', type=str, default='attention', help='attention, non, linear or learned')
+
 args = parser.parse_args()
 
 img_dir = '/argusdata3/EPIRN/processed_data/mor_t2_coronal_nifty/'
@@ -72,16 +71,16 @@ else:
         torch.cuda.set_device(0)
 
 model_name = args.model
-in_channels = 320 if model_name=='nnUnet_encoder' else 800 if model_name=='GEM_multiple_classification' else 1600 if model_name=='t1_t2_classification'or model_name == 't2_t2_classification' else 32 #used to be 800 for 5 feature mapssimple_pooling = args.simple_pooling
+in_channels = 800 if model_name=='GEM_multiple_classification' else 1600
 if_T1_only = args.T1_only
 num_classes = args.labelnum
-if_modality = args.if_modality
 frozen_decoder = args.frozen_decoder
 dilation = args.dilation
 spacing = args.spacing
 label_map = {1:0, 3:0, 4:0, 5:0, 6:0, 7:2}
 permute_orientation = (0,1,4,2,3)
 if_add_t1 = False
+modality_type = args.modality_type
 
 thresholds = np.array([
     0.497,  # inflammation
@@ -315,7 +314,7 @@ for fold_num in range(5):
                     device)
             collate_multiples = (128, 128, 16)
         elif model_name == 't1_t2_classification':
-            model = GEM_multiple_T1_T2_classification(pretrain_nnunet_path,pretrain_t1_nnunet_path, frozen_decoder, in_channels, num_classes, if_modality).to(device)
+            model = GEM_multiple_T1_T2_classification(pretrain_nnunet_path,pretrain_t1_nnunet_path, frozen_decoder, in_channels, num_classes, modality_type).to(device)
             collate_multiples = (128, 128, 16)
             if_add_t1 = True
 

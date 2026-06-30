@@ -33,11 +33,7 @@ parser.add_argument('--accum_steps', type=int, default=8, help='how many micro-b
 parser.add_argument('--gpu', type=str, default='3', help='GPU to use')
 parser.add_argument('--dilation', type=int, default=3, help= 'segmentation dilation')
 parser.add_argument('--spacing', type=float, default= [1,1,5.5], nargs="+", help= '[H, W, D]')
-# parser.add_argument('--feature_maps', type = int, default= 32, help='how many feature maps as the output of DINOv3')
-# parser.add_argument('--simple_pooling', type=bool, default=False, help='if to use average (True) or attention pooling(False)')
 parser.add_argument('--T1_only', type=bool, default=False, help='if training single contrast with T1')
-# parser.add_argument('--feature_map_levels', type=int, default= 6, help= 'how many levels of feature maps are we using')
-parser.add_argument('--if_modality', type=bool, default= True, help= 'should we have no modality weighting at all')
 parser.add_argument('--modality_type', type=str, default='attention', help='attention, non, linear or learned')
 
 args = parser.parse_args()
@@ -106,7 +102,6 @@ in_channels =  800 if model_name=='GEM_multiple_classification' else 1600 #if mo
 num_workers = 4
 if_add_t1 = False
 if_T1_only = args.T1_only
-if_modality = args.if_modality
 modality_type = args.modality_type
 
 if __name__ == "__main__":
@@ -144,7 +139,7 @@ if __name__ == "__main__":
                 model = GEM_multiple_classification(pretrain_nnunet_path, frozen_decoder, in_channels, num_classes).to(device)
             collate_multiples = (128, 128, 16)
         elif model_name == 't1_t2_classification':
-            model = GEM_multiple_T1_T2_classification(pretrain_nnunet_path, pretrain_t1_nnunet_path, frozen_decoder, in_channels, num_classes, if_modality=if_modality, modality_type= modality_type).to(device)
+            model = GEM_multiple_T1_T2_classification(pretrain_nnunet_path, pretrain_t1_nnunet_path, frozen_decoder, in_channels, num_classes, modality_type).to(device)
             collate_multiples = (128, 128, 16)
             if_add_t1 = True
 
