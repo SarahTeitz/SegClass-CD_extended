@@ -52,7 +52,6 @@ seg_dir = '/argusdata4/ang.a/EPI-IRN/AutoSegmentation'
 T1_dir = '/argusdata4/ang.a/EPI-IRN/T1'
 pretrain_nnunet_path = "/argusdata4/naamagav/nnunet_finetune/original_results/Dataset001_MRI/nnUNetTrainer__nnUNetResEncUNetMPlans__3d_fullres" #trained in the lab
 pretrain_t1_nnunet_path = "/argusdata4/sarah.teitz/nnUnet/nnUNet_results/Dataset013_EPIT1/nnUNetTrainer__nnUNetPlans__3d_fullres" # trained based on t2 segmentations, t1 images
-Dino_path = '/tcmldrive/users/sarah.teitz/dinov3-vits16-pretrain-lvd1689m/' # small Dinov3 model
 
 # load data split and paths:
 if args.labelnum== 6:
@@ -95,7 +94,6 @@ label_map = {1:0, 3:0, 4:0, 5:0, 6:0, 7:2}
 pool_D, pool_H, pool_W = 32,128,128
 weighted_class = torch.tensor(1).to(device)# 6:torch.tensor([6.37,32.38,41.48,9.26,4.98,12.63]).to(device)# ileum only
 pos_weight = torch.tensor(1.364).to(device) if num_classes==1 else torch.tensor([2.025,14.379,18.698,3.396,1.364,4.996]).to(device) if num_classes==6 else torch.tensor([2.04,14.52,19.01,3.40,7.06,1.37,1.54,4.99]).to(device) if num_classes==8 else torch.tensor([2.04,14.52,3.40,7.06,1.37,1.54,4.99]).to(device)
-use_amp = False # AMP was what caused the exploding gradients in the overfitting run
 eps = 0.1
 permute_orientation =  (0,1,4,2,3)
 in_channels =  800 if model_name=='GEM_multiple_classification' else 1600 #if model_name=='t1_t2_classification' #used to be 800 for 5 feature maps
@@ -117,7 +115,6 @@ if __name__ == "__main__":
     logging.info(str(args))
     logging.info(sys.argv[0])
     writer = SummaryWriter(snapshot_path + '/log')
-
 
     # fold scores:
     fold_scores = []
@@ -143,16 +140,11 @@ if __name__ == "__main__":
             collate_multiples = (128, 128, 16)
             if_add_t1 = True
 
-
         # transforms:
         train_transform = img_tranformations(
             spacing=spacing, label_map=label_map, dilation=dilation, if_add_t1=if_add_t1)
         valid_transform = test_tranformations(
             spacing=spacing, label_map=label_map, dilation=dilation, if_add_t1=if_add_t1)
-
-        #check model:
-        # for name, param in model.named_parameters():
-        #     print(name, param.requires_grad)
 
         # Data
         train_ids, train_labels = fold['train']
@@ -171,7 +163,6 @@ if __name__ == "__main__":
 
         # optimizer+schedular+loss:
         optimizer = make_optimizer(model_name, base_lr, model)
-        # scheduler = ReduceLROnPlateau(optimizer, factor=0.5, mode='max', patience=2)  # huge epochs - patience of 1, overfit-5
         scheduler = ExponentialLR(optimizer, gamma=0.99)
         class_loss = nn.BCEWithLogitsLoss(weight=weighted_class, pos_weight=pos_weight)
 
@@ -183,12 +174,12 @@ if __name__ == "__main__":
         print('start training')
         for epoch_num in iterator:
             running_loss = 0
-            scaler = torch.amp.GradScaler("cuda", enabled=use_amp) # to avoid small gradients
+            scaler = torch.amp.GradScaler("cuda", enabled=False) # to avoid small gradients
             optimizer.zero_grad(set_to_none=True)
 
             for batch_num, batch in enumerate(train_loader):
                 # print(batch_num)
-                with torch.amp.autocast("cuda", enabled=use_amp, dtype=torch.float16):  # remove this block if not using AMP
+                with torch.amp.autocast("cuda", enabled=False, dtype=torch.float16):  # remove this block if not using AMP
                     # batch is a dict of torchio.Tensors
                     img_batch = batch['t2'].permute(*permute_orientation)  # shape [B, 1, D, H, W] for nnUnet, [B, 1, W, D, H] for MAE
                     seg_batch = batch['t2_seg'].permute(*permute_orientation)  # shape [B, 1, D, H, W] for nnUnet, [B, 1, W, D, H] for MAE
@@ -215,35 +206,13 @@ if __name__ == "__main__":
 
                     running_loss += loss.item()
 
-                if use_amp:
-                    scaler.scale(loss).backward() # part of gradient accumulation
-                    if batch_num % accum_steps == 0:
-                        # optional: clip after unscaling so it’s on true grads
-                        total_norm = torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1e9)
-                        print(float(total_norm))
-                        scaler.unscale_(optimizer)
-                        torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
-                        scaler.step(optimizer)  # or: optimizer.step()
-                        scaler.update()  # (AMP only)
-                        optimizer.zero_grad(set_to_none=True)
-                else:
-                    loss.backward()
-                    if (batch_num+1) % accum_steps == 0:
-                        # if batch_num % (accum_steps*350) == 0:
-                        #     stats = grad_report(model)
-                        # optional: clip after unscaling so it’s on true grads
-                        total_norm = torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1e9)
-                        print(float(total_norm))
-                        torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-                        optimizer.step()
-                        optimizer.zero_grad(set_to_none=True)
-
-                # #check grads:
-                # for name, param in model.named_parameters():
-                #     if param.grad is None:
-                #         print(f"{name}: NO grad (None)")
-                #     else:
-                #         print(f"{name}: has grad, norm={param.grad.data.norm().item():.4f}")
+                loss.backward()
+                if (batch_num+1) % accum_steps == 0:
+                    total_norm = torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1e9)
+                    print(float(total_norm))
+                    torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+                    optimizer.step()
+                    optimizer.zero_grad(set_to_none=True)
 
                 del loss, y_pred, y, img, segment, batch, img_batch, y_batch, seg_batch
 
@@ -260,14 +229,12 @@ if __name__ == "__main__":
                 model.eval()
                 valid_loss, score = validation(model, val_loader, device, weighted_class, permute_orientation, if_add_t1) #
                 val_loss.append(valid_loss)
-                # scheduler.step(score)
 
                 if score > best_score:
                     best_score = score
                     save_mode_path = os.path.join(fold_path, 'iter_{}_AP_{}.pth'.format(epoch_num, best_score))
                     save_best_path = os.path.join(fold_path, '{}_best_model.pth'.format(args.model))
                     state_cpu = {k: v.detach().cpu() for k, v in model.state_dict().items()}
-                    # torch.save(state_cpu, save_mode_path)
                     torch.save(state_cpu, save_best_path)
                     logging.info("save best model to {}".format(save_mode_path))
                 writer.add_scalar('Var_AP/AP', score, epoch_num)

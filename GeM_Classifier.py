@@ -102,7 +102,7 @@ class t1_t2_GEM_classifier(nn.Module):
             self.a = nn.Parameter(torch.rand(num_classes))
 
         elif modality_type == 'learned':
-            self.attention_classification = LearnedModalityWeightedClassifier(in_channels, 256, num_classes) #learned modality
+            self.learned_classification = LearnedModalityWeightedClassifier(in_channels, 256, num_classes) #learned modality
 
         elif modality_type == 'attention':
             self.modality_atten = TwoModalAttentionClassifier(input_dim= in_channels//2, num_classes=num_classes)
@@ -150,7 +150,7 @@ class t1_t2_GEM_classifier(nn.Module):
         #-----------------
         # Learned modality weighting:
         elif self.modality_type == 'learned':
-            classification = self.attention_classification(z_t1, z_t2)
+            classification = self.learned_classification(z_t1, z_t2)
         #-----------------------------------------------
         # modality attention:
         else: #self.modality_type == 'attention':

@@ -264,8 +264,7 @@ if __name__ == "__main__":
 
 
         model.load_state_dict(torch.load(best_model_path), strict=False) # add in result and: print("Missing:", result.missing_keys) print("Unexpected:", result.unexpected_keys)
-        # print("Missing:", result.missing_keys)
-        # print("Unexpected:", result.unexpected_keys)
+
         model.eval()
 
 
@@ -361,7 +360,7 @@ if __name__ == "__main__":
 
     snapshot_path = Path(snapshot_path)
     files = sorted(snapshot_path.glob("fold_*/metrics.csv"))
-    files_micro = sorted(snapshot_path.glob("fold_*/micro.csv"))
+    files_micro = sorted(snapshot_path.glob("fold_*/micro1.csv"))
     print("Found files:")
     for f in files:
         print(" ", f)

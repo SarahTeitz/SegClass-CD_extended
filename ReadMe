@@ -1,0 +1,9 @@
+documents and what they do:
+1. train.py - to train the model using 5-fold-validation.
+    To train single contrast model - model args should be 'GEM_multiple_classification', to train T1 single contrast model instead of T2, T1_only args should be True.
+    To train multi contrast model, use model args 't1_t2_classification'.
+2. validation.py - part of 5-fold-validation.
+3. test.py - to extract model metrics for each fold.
+4. figures.py - produces bar plots.
+5. metrics.py - produces metrics table.
+6. Atten_viz.py - produces T1 and T2 images with an overlay of the segmentation mask and attribution mask.

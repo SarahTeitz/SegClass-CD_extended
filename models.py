@@ -23,7 +23,6 @@ class GEM_multiple_T1_T2_classification(nn.Module):
         self.nnunet_feature_maps2 = nnUnet_feature_maps_multiple(nnunet_pathway_t2, frozen_decoder)
         self.GEM_head = t1_t2_GEM_head(in_channels, label_num, modality_type)
 
-
     def forward(self, t1, t2, seg):
         t1_1, t1_2, t1_3, t1_4, t1_5, t1_6 = self.nnunet_feature_maps1(t1)
         t2_1,t2_2, t2_3, t2_4, t2_5, t2_6 = self.nnunet_feature_maps2(t2)

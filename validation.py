@@ -4,7 +4,6 @@ import numpy as np
 import torch
 from sklearn.metrics import precision_recall_curve, average_precision_score
 
-
 # validate:
 def validation(model, val_loader, device, weighted_class, permute_orientation, if_add_t1=False): #
     class_loss = nn.BCEWithLogitsLoss(weight=weighted_class)
