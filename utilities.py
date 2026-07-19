@@ -324,7 +324,7 @@ def make_optimizer(model_name, lr, model):
         param_groups = [
             {"params": model.nnunet_feature_maps1.parameters(), "lr": lr},
             {"params": model.nnunet_feature_maps2.parameters(), "lr": lr},
-            {"params": model.GEM_head.parameters(), "lr": lr}
+            {"params": model.GEM_head.parameters(), "lr": lr},
         ]
     else:
         param_groups = [{"params": model.parameters(), "lr": lr}]
@@ -332,3 +332,35 @@ def make_optimizer(model_name, lr, model):
     optimizer = torch.optim.AdamW(param_groups)
     return optimizer
 
+
+def seg_class_optimizer(lr, model, seg_train = False):
+    classification_params = [
+        {"params": model.nnunet_feature_maps1.parameters(), "lr": lr},
+        {"params": model.nnunet_feature_maps2.parameters(), "lr": lr},
+        {"params": model.GEM_head.parameters(), "lr": lr},
+    ]
+
+    seg_params = [
+        {"params": model.seg_head.parameters(), "lr": lr*0.1},
+    ]
+    if seg_train:
+        optimizer = torch.optim.AdamW(classification_params)
+    else:
+        optimizer = torch.optim.AdamW(seg_params)
+    return optimizer
+
+def make_classification_optimizer(lr, model):
+    classification_params = [
+        {"params": model.nnunet_feature_maps1.parameters(), "lr": lr},
+        {"params": model.nnunet_feature_maps2.parameters(), "lr": lr},
+        {"params": model.GEM_head.parameters(), "lr": lr},
+    ]
+    optimizer = torch.optim.AdamW(classification_params)
+    return optimizer
+
+def make_seg_optimizer(lr, model):
+    seg_params = [
+        {"params": model.seg_head.parameters(), "lr": lr},
+    ]
+    optimizer = torch.optim.AdamW(seg_params)
+    return optimizer

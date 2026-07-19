@@ -69,7 +69,7 @@ class multiple_featuremaps_GEM_classification(nn.Module):
         return classification
 
 
-class t1_t2_GEM_head(nn.Module):
+class t1_t2_GEM_head(nn.Module): # fix this and turn it to a down sampling function
     def __init__(self, in_channels, label_num, modality_type):
         super(t1_t2_GEM_head, self).__init__()
         self.GEM_head = t1_t2_GEM_classifier(in_channels, num_classes=label_num, modality_type=modality_type)
@@ -245,3 +245,12 @@ class TwoModalAttentionClassifier(nn.Module):
 
         return logits
 
+
+def down_sampling_seg(seg): # fix this and turn it to a down sampling function
+
+    downsampled_seg2 = F.max_pool3d(seg.float(), kernel_size=(1, 2, 2), stride=(1, 2, 2))
+    downsampled_seg3 = F.max_pool3d(seg.float(), kernel_size=(1, 4, 4), stride=(1, 4, 4))
+    downsampled_seg4 = F.max_pool3d(seg.float(), kernel_size=(2, 8, 8), stride=(2, 8, 8))
+    downsampled_seg5 = F.max_pool3d(seg.float(), kernel_size=(4, 16, 16), stride=(4, 16, 16))
+
+    return seg, downsampled_seg2,downsampled_seg3,downsampled_seg4,downsampled_seg5

@@ -6,8 +6,9 @@ import argparse
 import pickle
 import os
 import torchio as tio
-from models import GEM_multiple_T1_T2_classification, GEM_multiple_classification
+from models import GEM_multiple_T1_T2_classification, GEM_multiple_classification, GeM_mult_T1_T2_seg_class
 from utilities import test_tranformations, make_subjects, pad_to_batch_max_collate
+from seg_trainer import get_segmentation_map, T2_segment
 
 
 #
@@ -34,8 +35,8 @@ with open("/argusdata4/sarah.teitz/data/classification/t1_splits_5folds.pkl", "r
 #     print("ID not found in any validation set")
 
 parser = argparse.ArgumentParser()
-parser.add_argument('--exp', type=str, default='modality_atten_t12_0.0001', help='experiment name_name')
-parser.add_argument('--model', type=str, default='t1_t2_classification', help='model_name')
+parser.add_argument('--exp', type=str, default='alt_seg_full_lvl_t12_0.0001', help='experiment name_name')
+parser.add_argument('--model', type=str, default='seg_classification', help='model_name')
 parser.add_argument('--frozen_decoder', type=bool, default=True, help= 'is the decoder frozen or not')
 parser.add_argument('--labelnum', type=int, default=8, help='trained samples')
 parser.add_argument('--dilation', type=int, default=3, help= 'segmentation dilation')
@@ -45,6 +46,7 @@ parser.add_argument('--gpu', type=str, default='3', help='GPU to use')
 # parser.add_argument('--simple_pooling', type=bool, default=False, help='if to use average (True) or attention pooling(False)')
 parser.add_argument('--T1_only', type=bool, default=False, help='if training single contrast with T1')
 parser.add_argument('--modality_type', type=str, default='attention', help='attention, non, linear or learned')
+# parser.add_argument('--train_seg', type=bool, default=True, help='whether to train the segmentations or not')
 
 args = parser.parse_args()
 
@@ -81,16 +83,18 @@ label_map = {1:0, 3:0, 4:0, 5:0, 6:0, 7:2}
 permute_orientation = (0,1,4,2,3)
 if_add_t1 = False
 modality_type = args.modality_type
+trained_seg = False
+# train_seg = args.train_seg
 
 thresholds = np.array([
-    0.497,  # inflammation
-    0.690,  # fistula
-    0.702,  # mesenteric edema
-    0.495,  # stenosis
-    0.549,  # comb sign
-    0.515,  # wall thickness
-    0.528,  # enhancement
-    0.510   # prestenotic dil
+    0.499,  # inflammation
+    0.668,  # fistula
+    0.713,  # mesenteric edema
+    0.524,  # stenosis
+    0.598,  # comb sign
+    0.483,  # wall thickness
+    0.485,  # enhancement
+    0.565   # prestenotic dil
 ])
 
 def normalize_map(x, eps=1e-8):
@@ -265,21 +269,6 @@ def save_middle_slice(img, cam, seg, out_png, title):
         eps=1e-5,
     )
 
-    # -------
-
-    # ys, xs = np.where(mask)
-    #
-    # margin = 20
-    #
-    # y0 = max(0, ys.min() - margin)
-    # y1 = min(mask.shape[0], ys.max() + margin)
-    #
-    # x0 = max(0, xs.min() - margin)
-    # x1 = min(mask.shape[1], xs.max() + margin)
-    #
-    # img_crop = transposed_image[y0:y1, x0:x1]
-    # cam_crop = transposed_cam[y0:y1, x0:x1]
-    # seg_crop = transposed_seg[y0:y1, x0:x1]
     plt.figure(figsize=(6, 6))
     plt.imshow(img_crop, cmap="gray")
     plt.imshow(seg_crop,cmap="Blues",alpha=0.45,vmin=0,vmax=1)
@@ -317,9 +306,15 @@ for fold_num in range(5):
             model = GEM_multiple_T1_T2_classification(pretrain_nnunet_path,pretrain_t1_nnunet_path, frozen_decoder, in_channels, num_classes, modality_type).to(device)
             collate_multiples = (128, 128, 16)
             if_add_t1 = True
+        elif model_name == 'seg_classification':
+            model = GeM_mult_T1_T2_seg_class(pretrain_nnunet_path, pretrain_t1_nnunet_path, frozen_decoder, in_channels, num_classes, modality_type).to(device)
+            collate_multiples = (128, 128, 16)
+            if_add_t1 = True
+            trained_seg = True
 
         model.load_state_dict(torch.load(best_model_path), strict=False)
         model.eval()
+
 
         transform = test_tranformations(
             spacing=spacing, label_map=label_map, dilation=dilation, if_add_t1=if_add_t1)
@@ -338,32 +333,19 @@ for fold_num in range(5):
             # print(img_batch.dtype)
 
             img, segment, y = img_batch.to(device), seg_batch.to(device), y_batch.to(device)
+
             if if_add_t1:
                 t1_img_batch = batch_num['t1'].permute(
                     *permute_orientation)  # shape [B, 1, D, H, W] for nnUnet, [B, 1, W, D, H] for MAE
                 t1 = t1_img_batch.to(device)
-
-                y_pred_logits, _ = model(t1, img, segment)
-                y_pred = torch.sigmoid(y_pred_logits)
+                if trained_seg:
+                    y_pred, learned_segment = model(t1, img, segment, post_train_seg=trained_seg)
+                else:
+                    y_pred, _ = model(t1, img, segment)
+                y_pred = torch.sigmoid(y_pred)
                 pred_binary = (y_pred.detach().cpu().numpy() >= thresholds).astype(int)
 
-                # t1, t2, segment are [1, 1, D, H, W]
-                # t1.requires_grad_(True)
-                # img.requires_grad_(True)
-                #
-                # # manually run the feature extractors so we can keep tensors
-                # t1_maps = model.nnunet_feature_maps1(t1)
-                # t2_maps = model.nnunet_feature_maps2(img)
-                #
-                # for fmap in t1_maps[:5] + t2_maps[:5]:
-                #     fmap.retain_grad()
-                #
-                # logits = model.GEM_head(
-                #     segment,
-                #     t1_maps[0], t1_maps[1], t1_maps[2], t1_maps[3], t1_maps[4],
-                #     t2_maps[0], t2_maps[1], t2_maps[2], t2_maps[3], t2_maps[4],
-                # )
-                #
+
                 label_idx = 3  # change to the requested label
                 print(pred_binary[0])
                 if pred_binary[0,label_idx] == test_labels[label_idx]:
@@ -385,16 +367,21 @@ for fold_num in range(5):
                 t2_final_map = results["t2_levels"][1].detach().cpu().numpy()
 
                 # middle segment:
-                seg = segment[0, 0].detach().cpu().numpy() # [D, H, W]
+                if  trained_seg:
 
-                # middle_d = seg[seg.shape[0] // 2 -5].T
-                #
-                # plt.figure(figsize=(6, 6))
-                # plt.imshow(middle_d, cmap="gray")
-                # plt.title(f"Ileum Middle Segment Slice")
-                # plt.axis("off")
-                # plt.savefig(f"/argusdata4/sarah.teitz/figures/maps/Segment{test_ids}.png", dpi=200)
-                # plt.close()
+                    seg_binary = (learned_segment[0, 0] > 0.5).float()
+                    seg = seg_binary.detach().cpu().numpy() # [D, H, W]
+
+                    middle_d = seg[seg.shape[0] // 2 -5].T
+
+                    plt.figure(figsize=(6, 6))
+                    plt.imshow(middle_d, cmap="gray")
+                    plt.title(f"Ileum Middle Segment Slice")
+                    plt.axis("off")
+                    plt.savefig(f"/argusdata4/sarah.teitz/figures/maps/Segment{test_ids}.png", dpi=200)
+                    plt.close()
+                else:
+                    seg = segment.detach().cpu().numpy()
 
 
                 save_middle_slice(t1, t1_heat, seg, f"/argusdata4/sarah.teitz/figures/maps/T1_{test_ids}_fold{fold_num}heatmap.png", "T1 Feature Attribution Map")

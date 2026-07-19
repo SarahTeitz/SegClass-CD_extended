@@ -5,7 +5,7 @@ import torch
 from sklearn.metrics import precision_recall_curve, average_precision_score
 
 # validate:
-def validation(model, val_loader, device, weighted_class, permute_orientation, if_add_t1=False): #
+def validation(model, val_loader, device, weighted_class, permute_orientation, if_add_t1=False, train_seg_epoch=False, post_train_seg=False): #
     class_loss = nn.BCEWithLogitsLoss(weight=weighted_class)
     valid_loss = 0
     y_pred_list = []
@@ -21,7 +21,10 @@ def validation(model, val_loader, device, weighted_class, permute_orientation, i
                 t1_img_batch = batch_num['t1'].permute(
                     *permute_orientation)  # shape [B, 1, D, H, W] for nnUnet, [B, 1, W, D, H] for MAE
                 t1 = t1_img_batch.to(device)
-                y_pred, _ = model(t1, img, segment)
+                if train_seg_epoch or post_train_seg:
+                    y_pred, _ = model(t1,img, segment, train_seg_epoch, post_train_seg)
+                else:
+                    y_pred, _ = model(t1, img, segment)
             else:
                 y_pred, _ = model(img, segment)
             valid_loss += class_loss(y_pred, y).item()

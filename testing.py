@@ -1,6 +1,6 @@
 import os
 import numpy as np
-from models import GEM_multiple_classification, GEM_multiple_T1_T2_classification
+from models import GEM_multiple_classification, GEM_multiple_T1_T2_classification, GeM_mult_T1_T2_seg_class
 import argparse
 import pickle
 import torch
@@ -10,6 +10,7 @@ from sklearn.metrics import precision_recall_fscore_support, multilabel_confusio
 import pandas as pd
 from pathlib import Path
 from sklearn.metrics import roc_curve
+from seg_trainer import get_segmentation_map
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--exp', type=str, default='', help='experiment name_name')
@@ -19,10 +20,11 @@ parser.add_argument('--labelnum', type=int, default=9, help='trained samples')
 parser.add_argument('--dilation', type=int, default=3, help= 'segmentation dilation')
 parser.add_argument('--batch_size', type=int, default=1, help='batch_size of data per gpu')
 parser.add_argument('--spacing', type=float, default= [2,2,5.5], nargs="+", help= '[H, W, D]')
-parser.add_argument('--gpu', type=str, default='2', help='GPU to use')
+parser.add_argument('--gpu', type=str, default='3', help='GPU to use')
 # parser.add_argument('--simple_pooling', type=bool, default=False, help='if to use average (True) or attention pooling(False)')
 parser.add_argument('--T1_only', type=bool, default=False, help='if training single contrast with T1')
 parser.add_argument('--modality_type', type=str, default='attention', help='attention, non, linear or learned')
+# parser.add_argument('--train_seg', type=bool, default=False, help='whether to train the segmentations or not')
 args = parser.parse_args()
 
 # path:
@@ -82,6 +84,8 @@ permute_orientation =  (0,1,4,2,3)
 in_channels =  800 if model_name=='GEM_multiple_classification' else 1600 #if model_name=='t1_t2_classification'  #used to be 800 for 5 feature mapssimple_pooling = args.simple_pooling
 if_T1_only = args.T1_only
 modality_type = args.modality_type
+trained_seg = False
+# train_seg = args.train_seg
 
 
 def youden_thresholds(y_true_bin: np.ndarray, y_score: np.ndarray) -> np.ndarray:
@@ -260,12 +264,18 @@ if __name__ == "__main__":
             model = GEM_multiple_T1_T2_classification(pretrain_nnunet_path,pretrain_t1_nnunet_path, frozen_decoder, in_channels, num_classes,modality_type).to(device)
             collate_multiples = (128, 128, 16)
             if_add_t1 = True
-
-
+        elif model_name == 'seg_classification':
+            model = GeM_mult_T1_T2_seg_class(pretrain_nnunet_path, pretrain_t1_nnunet_path, frozen_decoder, in_channels, num_classes, modality_type).to(device)
+            collate_multiples = (128, 128, 16)
+            if_add_t1 = True
+            trained_seg = True
 
         model.load_state_dict(torch.load(best_model_path), strict=False) # add in result and: print("Missing:", result.missing_keys) print("Unexpected:", result.unexpected_keys)
 
         model.eval()
+
+        # seg_model.load_state_dict(torch.load(best_model_path), strict=False)
+        # seg_model.eval()
 
 
         #bring the data + transformations:
@@ -290,10 +300,14 @@ if __name__ == "__main__":
             # print(img_batch.dtype)
 
             img, segment, y = img_batch.to(device), seg_batch.to(device), y_batch.to(device)
+
             if if_add_t1:
                 t1_img_batch = batch_num['t1'].permute(*permute_orientation)  # shape [B, 1, D, H, W] for nnUnet, [B, 1, W, D, H] for MAE
                 t1 = t1_img_batch.to(device)
-                y_pred_logits, _ = model(t1, img, segment)
+                if trained_seg:
+                    y_pred_logits, trained_segment = model(t1, img, segment, post_train_seg=trained_seg)
+                else:
+                    y_pred_logits, _ = model(t1, img, segment)
             else:
                 y_pred_logits, _ = model(img, segment)
             y_pred = torch.sigmoid(y_pred_logits)
@@ -349,8 +363,8 @@ if __name__ == "__main__":
         # ]
 
         print(f'kappa_macro: {kappa_macro}')
-        df.to_csv(f"{snapshot_path}/fold_{fold_num}/metrics1.csv", index=False) #add this in!!!!!
-        df_micro.to_csv(f"{snapshot_path}/fold_{fold_num}/micro1.csv", index=False)  # add this in!!!!!
+        df.to_csv(f"{snapshot_path}/fold_{fold_num}/metrics.csv", index=False) #add this in!!!!!
+        df_micro.to_csv(f"{snapshot_path}/fold_{fold_num}/micro.csv", index=False)  # add this in!!!!!
 
     # get the mean and std for all the folds:
     excel_name = "metrics.csv"  # same name in each fold
@@ -360,7 +374,7 @@ if __name__ == "__main__":
 
     snapshot_path = Path(snapshot_path)
     files = sorted(snapshot_path.glob("fold_*/metrics.csv"))
-    files_micro = sorted(snapshot_path.glob("fold_*/micro1.csv"))
+    files_micro = sorted(snapshot_path.glob("fold_*/micro.csv"))
     print("Found files:")
     for f in files:
         print(" ", f)

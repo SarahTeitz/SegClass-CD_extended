@@ -11,18 +11,19 @@ import logging
 import torch
 from torch import nn
 import pickle
-from utilities import plot_and_save_losses, img_tranformations, make_subjects, pad_to_batch_max_collate, seed_all, seed_worker, test_tranformations, make_optimizer
-from models import GEM_multiple_classification, GEM_multiple_T1_T2_classification
+from utilities import plot_and_save_losses, img_tranformations, make_subjects, pad_to_batch_max_collate, seed_all, seed_worker, test_tranformations, make_optimizer, seg_class_optimizer, make_seg_optimizer, make_classification_optimizer
+from models import GEM_multiple_classification, GEM_multiple_T1_T2_classification, GeM_mult_T1_T2_seg_class
 from validation import validation
 import torchio as tio
 import numpy as np
+from seg_trainer import get_segmentation_map, T2_segment
 
 # args:
 print("ARGS:", sys.argv) # sanity check for arguments!
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--exp', type=str, default='', help='experiment name_name')
-parser.add_argument('--model', type=str, default='t1_t2_classification', help='model_name') #  GeM_classification
+parser.add_argument('--model', type=str, default='seg_classification', help='model_name') #  GeM_classification
 parser.add_argument('--frozen_decoder', type=bool, default=False, help= 'is the decoder frozen or not')
 parser.add_argument('--max_epochs', type=int, default=20, help='maximum epochs to train') #try 200
 parser.add_argument('--batch_size', type=int, default=1, help='batch_size of data per gpu')
@@ -30,11 +31,12 @@ parser.add_argument('--base_lr', type=float, default=0.0001, help='Learning rate
 parser.add_argument('--labelnum', type=int, default=8, help='trained samples')
 parser.add_argument('--seed', type=int, default=1337, help='random seed')
 parser.add_argument('--accum_steps', type=int, default=8, help='how many micro-batches to accumulate for gradient accum')
-parser.add_argument('--gpu', type=str, default='3', help='GPU to use')
+parser.add_argument('--gpu', type=str, default='0', help='GPU to use')
 parser.add_argument('--dilation', type=int, default=3, help= 'segmentation dilation')
 parser.add_argument('--spacing', type=float, default= [1,1,5.5], nargs="+", help= '[H, W, D]')
 parser.add_argument('--T1_only', type=bool, default=False, help='if training single contrast with T1')
 parser.add_argument('--modality_type', type=str, default='attention', help='attention, non, linear or learned')
+# parser.add_argument('--train_seg', type=bool, default=True, help='whether to train the segmentations or not')
 
 args = parser.parse_args()
 
@@ -55,16 +57,16 @@ pretrain_t1_nnunet_path = "/argusdata4/sarah.teitz/nnUnet/nnUNet_results/Dataset
 
 # load data split and paths:
 if args.labelnum== 6:
-    with open("/argusdata4/sarah.teitz/data/classification/t2_ileum_splits_5folds.pkl", 'rb') as f: # '/argusdata4/sarah.teitz/data/classification/ileum_thick_splits_5folds.pkl' for one class
+    with open("/synology-data/users/sarah.teitz/data/classification/t2_ileum_splits_5folds.pkl", 'rb') as f: # '/argusdata4/sarah.teitz/data/classification/ileum_thick_splits_5folds.pkl' for one class
         splits = pickle.load(f)
 elif args.labelnum == 1:
-    with open("/argusdata4/sarah.teitz/data/classification/ileum_thick_splits_5folds.pkl", 'rb') as f: # '/argusdata4/sarah.teitz/data/classification/ileum_thick_splits_5folds.pkl' for one class
+    with open("/synology-data/users/sarah.teitz/data/classification/ileum_thick_splits_5folds.pkl", 'rb') as f: # '/argusdata4/sarah.teitz/data/classification/ileum_thick_splits_5folds.pkl' for one class
         splits = pickle.load(f)
 elif args.labelnum == 8:
-    with open("/argusdata4/sarah.teitz/data/classification/t1_t2_splits_5folds.pkl", 'rb') as f: # '/argusdata4/sarah.teitz/data/classification/ileum_thick_splits_5folds.pkl' for one class
+    with open("/synology-data/users/sarah.teitz/data/classification/t1_t2_splits_5folds.pkl", 'rb') as f: # '/argusdata4/sarah.teitz/data/classification/ileum_thick_splits_5folds.pkl' for one class
         splits = pickle.load(f)
 elif args.labelnum == 7:
-    with open("/argusdata4/sarah.teitz/data/classification/t1_splits_5folds.pkl", 'rb') as f: # '/argusdata4/sarah.teitz/data/classification/ileum_thick_splits_5folds.pkl' for one class
+    with open("/synology-data/users/sarah.teitz/data/classification/t1_splits_5folds.pkl", 'rb') as f: # '/argusdata4/sarah.teitz/data/classification/ileum_thick_splits_5folds.pkl' for one class
         splits = pickle.load(f)
 
 # parameters:
@@ -101,6 +103,7 @@ num_workers = 4
 if_add_t1 = False
 if_T1_only = args.T1_only
 modality_type = args.modality_type
+# train_seg = args.train_seg
 
 if __name__ == "__main__":
     # make logger file
@@ -139,6 +142,15 @@ if __name__ == "__main__":
             model = GEM_multiple_T1_T2_classification(pretrain_nnunet_path, pretrain_t1_nnunet_path, frozen_decoder, in_channels, num_classes, modality_type).to(device)
             collate_multiples = (128, 128, 16)
             if_add_t1 = True
+        elif model_name == 'seg_classification':
+            model = GeM_mult_T1_T2_seg_class(pretrain_nnunet_path, pretrain_t1_nnunet_path, frozen_decoder, in_channels, num_classes, modality_type).to(device)
+            collate_multiples = (128, 128, 16)
+            if_add_t1 = True
+
+        # if train_seg:
+        #     seg_model = T2_segment(pretrain_nnunet_path, frozen_decoder).to(device)
+        #     seg_model.train()
+
 
         # transforms:
         train_transform = img_tranformations(
@@ -161,18 +173,45 @@ if __name__ == "__main__":
         train_loader = tio.SubjectsLoader(train_data, batch_size=batch_size, num_workers=num_workers, pin_memory=True,shuffle=True,collate_fn=lambda b: pad_to_batch_max_collate(b, ref_key='t2', multiples=collate_multiples), generator=g, worker_init_fn=seed_worker)
         val_loader = tio.SubjectsLoader(val_data, batch_size=batch_size, num_workers=num_workers, pin_memory=True,shuffle=False, collate_fn=lambda b: pad_to_batch_max_collate(b, ref_key='t2', multiples=collate_multiples), generator=g, worker_init_fn=seed_worker)
 
-        # optimizer+schedular+loss:
-        optimizer = make_optimizer(model_name, base_lr, model)
-        scheduler = ExponentialLR(optimizer, gamma=0.99)
-        class_loss = nn.BCEWithLogitsLoss(weight=weighted_class, pos_weight=pos_weight)
-
         iterator = tqdm(range(args.max_epochs), ncols=70)
         epoch_num = 0
         best_score = 0
+
+        # optimizer+schedular+loss:
+        if model_name == 'seg_classification':
+            cls_optimizer = make_classification_optimizer(base_lr, model)
+            seg_optimizer = make_seg_optimizer(base_lr, model)
+            cls_scheduler = ExponentialLR(cls_optimizer, gamma=0.99)
+            seg_scheduler = ExponentialLR(seg_optimizer, gamma=0.99)
+            num_epocs_to_pretrain = 1
+            # pretrain_cls = epoch_num <= num_epocs_to_pretrain
+            # post_seg_train = not(pretrain_cls)
+            # train_seg_epoch = (epoch_num > num_epocs_to_pretrain) and (epoch_num % 2 == 0)
+            # if train_seg_epoch:
+            #     optimizer = seg_optimizer
+            #     scheduler = seg_scheduler
+            # else:
+            #     optimizer = cls_optimizer
+            #     scheduler = cls_scheduler
+        else:
+            optimizer = make_optimizer(model_name, base_lr, model)
+            scheduler = ExponentialLR(optimizer, gamma=0.99)
+        class_loss = nn.BCEWithLogitsLoss(weight=weighted_class, pos_weight=pos_weight)
+
         train_loss = []
         val_loss = []
         print('start training')
         for epoch_num in iterator:
+            if model_name == 'seg_classification':
+                pretrain_cls = epoch_num <= num_epocs_to_pretrain
+                post_seg_train = not (pretrain_cls)
+                train_seg_epoch = (epoch_num > num_epocs_to_pretrain) and (epoch_num % 2 == 0)
+                if train_seg_epoch:
+                    optimizer = seg_optimizer
+                    scheduler = seg_scheduler
+                else:
+                    optimizer = cls_optimizer
+                    scheduler = cls_scheduler
             running_loss = 0
             scaler = torch.amp.GradScaler("cuda", enabled=False) # to avoid small gradients
             optimizer.zero_grad(set_to_none=True)
@@ -187,31 +226,62 @@ if __name__ == "__main__":
                         t1_img_batch = batch ['t1'].permute(*permute_orientation) # shape [B, 1, D, H, W] for nnUnet, [B, 1, W, D, H] for MAE
                         t1 = t1_img_batch.to(device)
                     y_batch = batch['class_label']  # shape [B, num_classes]
-
-                    # safety - in case my label gets lost during the augmentations:
-                    seg_int = seg_batch.to(torch.long)
-                    has_label2 = (seg_int == 2).any().item()  # True if any voxel == 2
-                    if not has_label2:
-                        print('missing ileum')
-                        continue
-
                     img, segment, y = img_batch.to(device),seg_batch.to(device), y_batch.to(device)
                     y_smooth = y * (1 - eps) + (1 - y) * eps
                     model.train()
-                    if if_add_t1:
-                        y_pred, _ = model(t1, img, segment)
+
+                    # new - trainable segments:
+                    if model_name == 'seg_classification':
+                        if train_seg_epoch:
+                            print('training seg')
+                            y_pred, learned_seg = model(t1, img, segment, train_seg=True)
+
+                        else:
+                            if post_seg_train:
+                                print('train')
+                                y_pred, learned_seg = model(t1, img, segment, train_seg=False, post_train_seg=True)
+                            else:
+                                y_pred, learned_seg = model(t1, img, segment, train_seg=False, post_train_seg=False)
                     else:
-                        y_pred, _ = model(img, segment)
+                        if if_add_t1:
+                            y_pred, _ = model(t1, img, segment)
+                        else:
+                            y_pred, _ = model(img, segment)
                     loss = class_loss(y_pred, y_smooth)/accum_steps
 
                     running_loss += loss.item()
 
                 loss.backward()
+
+
+
+                # print("\n=== Gradient check ===")
+                # for name, p in model.named_parameters():
+                #     grad_status = (
+                #         "NO grad"
+                #         if p.grad is None
+                #         else f"grad norm = {p.grad.norm().item():.6e}"
+                #     )
+                #
+                #     print(
+                #         f"{name:80s} | "
+                #         f"requires_grad={str(p.requires_grad):5s} | "
+                #         f"{grad_status}"
+                #     )
+
                 if (batch_num+1) % accum_steps == 0:
                     total_norm = torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1e9)
                     print(float(total_norm))
                     torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+                    # old_params = {
+                    #     name: p.detach().clone()
+                    #     for name, p in seg_model.named_parameters()
+                    # }
                     optimizer.step()
+                    # for name, p in seg_model.named_parameters():
+                    #     diff = (p - old_params[name]).abs().max().item()
+                    #     print(f"{name:80s} | max change = {diff:.3e}")
+
                     optimizer.zero_grad(set_to_none=True)
 
                 del loss, y_pred, y, img, segment, batch, img_batch, y_batch, seg_batch
@@ -222,12 +292,15 @@ if __name__ == "__main__":
 
             writer.add_scalar('Labeled_loss/loss', running_loss/len(train_loader), epoch_num)
             train_loss.append(epoch_train_loss)
+
+
             scheduler.step()
+
 
             # validate!!!!!!
             if epoch_num % 1 == 0:
                 model.eval()
-                valid_loss, score = validation(model, val_loader, device, weighted_class, permute_orientation, if_add_t1) #
+                valid_loss, score = validation(model, val_loader, device, weighted_class, permute_orientation, if_add_t1, train_seg_epoch, post_seg_train) #
                 val_loss.append(valid_loss)
 
                 if score > best_score:
