@@ -4,14 +4,32 @@
 import SimpleITK as sitk
 from pathlib import Path
 import math
+import matplotlib
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import torch
 import torchio as tio
-from torch.utils.data import Dataset
 from scipy.ndimage import binary_dilation
 import os, random
 import warnings
+import torch.nn.functional as F
+
+def plot_and_save_losses(train_losses, valid_losses=None, out_path="loss_curve.png"):
+    """
+    Plots training (and optional validation) loss curves and writes to `out_path`.
+    """
+    plt.figure(figsize=(6,4))
+    plt.plot(train_losses, label="Train Loss")
+    if valid_losses is not None:
+        epoch_axis = np.arange(0,len(train_losses), len(train_losses)/len(valid_losses))
+        plt.plot(epoch_axis, valid_losses, label="Valid Loss")
+    plt.xlabel("Epoch")
+    plt.ylabel("Loss")
+    plt.legend()
+    plt.tight_layout()
+    plt.savefig(out_path)
+    plt.close()
 
 def img_tranformations(spacing, label_map, dilation, if_add_t1): #
     if if_add_t1:
@@ -114,22 +132,6 @@ def make_subjects(ids, labels, dir, T1_dir, if_add_t1 = False, if_T1_only = Fals
     return subjects
 
 
-def plot_and_save_losses(train_losses, valid_losses=None, out_path="loss_curve.png"):
-    """
-    Plots training (and optional validation) loss curves and writes to `out_path`.
-    """
-    plt.figure(figsize=(6,4))
-    plt.plot(train_losses, label="Train Loss")
-    if valid_losses is not None:
-        epoch_axis = np.arange(0,len(train_losses), len(train_losses)/len(valid_losses))
-        plt.plot(epoch_axis, valid_losses, label="Valid Loss")
-    plt.xlabel("Epoch")
-    plt.ylabel("Loss")
-    plt.legend()
-    plt.tight_layout()
-    plt.savefig(out_path)
-    plt.close()
-
 class ResampleToSpacingWithSegMatch(tio.Transform):
     def __init__(self, spacing=(1.0, 1.0, 1.0), image_keys=('t2'), seg_key='t2_seg', seg_match_image_key='t2'):
         super().__init__()
@@ -178,24 +180,34 @@ class MultiLabelDilation(tio.Transform):
         self.include_background = include_background
 
     def apply_transform(self, subject):
-        for name, image in subject.get_images_dict().items():
-            if isinstance(image, tio.LabelMap):
-                data = image.data.clone()
-                # print((data>0).sum().item())
-                dilated = torch.zeros_like(data)
+        # print("Dilation iterations:", self.iterations)
+        # print("Segmentation type:", type(subject["t2_seg"]))
+        if self.iterations == 0:
+            return subject
+        else:
+            for name, image in subject.get_images_dict(intensity_only=False).items(): #intensity_only=False
+                if isinstance(image, tio.LabelMap):
+                    data = image.data.clone()
+                    # print((data>0).sum().item())
+                    dilated = torch.zeros_like(data)
 
-                labels = torch.unique(data)
-                # print(labels)
-                if not self.include_background:
-                    labels = labels[labels != 0]
+                    print("Shape:", data.shape)
+                    print("Labels:", torch.unique(data))
+                    print("Foreground before:", (data > 0).sum().item())
 
-                for lbl in labels:
-                    mask = (data == lbl).cpu().numpy()
-                    mask_dilated = binary_dilation(mask, iterations=self.iterations)
-                    # dilated[0][torch.from_numpy(mask_dilated)] = lbl
-                    add_region = mask_dilated & (dilated.cpu().numpy() == 0)
-                    dilated[torch.from_numpy(add_region)] = int(lbl.item())
-                image.set_data(dilated)
+                    labels = torch.unique(data)
+                    # print(labels)
+                    if not self.include_background:
+                        labels = labels[labels != 0]
+
+                    for lbl in labels:
+                        mask = (data == lbl).cpu().numpy()
+                        mask_dilated = binary_dilation(mask, iterations=self.iterations)
+                        # dilated[0][torch.from_numpy(mask_dilated)] = lbl
+                        add_region = mask_dilated & (dilated.cpu().numpy() == 0)
+                        dilated[torch.from_numpy(add_region)] = int(lbl.item())
+                    print("After:", (dilated > 0).sum().item())
+                    image.set_data(dilated)
         return subject
 
 
@@ -315,15 +327,16 @@ def seed_worker(_):
     np.random.seed(worker_seed); random.seed(worker_seed)
 
 def make_optimizer(model_name, lr, model):
-    if 'MAE' in model_name:
-        param_groups = [
-            {"params": model.MAE_encoder.parameters(), "lr": 1*lr},
-            {"params": model.encoder_class_head.parameters(), "lr": lr},
-        ]
-    elif 't1_t2_classification' in model_name:
+    if 't1_t2_classification' in model_name:
         param_groups = [
             {"params": model.nnunet_feature_maps1.parameters(), "lr": lr},
             {"params": model.nnunet_feature_maps2.parameters(), "lr": lr},
+            {"params": model.GEM_head.parameters(), "lr": lr},
+        ]
+    elif 'MAE_classification' in model_name:
+        param_groups = [
+            {"params": model.MAE_T1.parameters(), "lr": 0.1 * lr},  # pretrained — slower lr
+            {"params": model.MAE_T2.parameters(), "lr": 0.1 * lr},
             {"params": model.GEM_head.parameters(), "lr": lr},
         ]
     else:
@@ -332,35 +345,63 @@ def make_optimizer(model_name, lr, model):
     optimizer = torch.optim.AdamW(param_groups)
     return optimizer
 
+def label_weights(train_labels):
+    Y = np.asarray(train_labels)
+    Y = (Y > 0).astype(np.float64)
+    N = Y.shape[0]
+    # Number of positives for each label
+    pos_counts = Y.sum(axis=0)
+    pos_counts = np.clip(pos_counts, 1.0, None)
+    # Inverse prevalence
+    label_weights = N / pos_counts
+    # Weight from positive labels
+    sample_weights = (Y * label_weights).sum(axis=1)
+    # Optionally average for subjects with multiple positive labels
+    num_positive = Y.sum(axis=1)
+    positive_subjects = num_positive > 0
+    sample_weights[positive_subjects] /= num_positive[positive_subjects]
+    # Handle subjects with no positive labels
+    all_negative = num_positive == 0
+    n_all_negative = all_negative.sum()
+    if n_all_negative > 0:
+        sample_weights[all_negative] = N / n_all_negative
+    return sample_weights
 
-def seg_class_optimizer(lr, model, seg_train = False):
-    classification_params = [
-        {"params": model.nnunet_feature_maps1.parameters(), "lr": lr},
-        {"params": model.nnunet_feature_maps2.parameters(), "lr": lr},
-        {"params": model.GEM_head.parameters(), "lr": lr},
-    ]
+class MultilabelFocalLoss(torch.nn.Module):
+    def __init__(self, alpha, gamma=0.0, reduction="mean"):
+        super().__init__()
+        # alpha should have shape [num_labels]
+        self.register_buffer(
+            "alpha",
+            torch.as_tensor(alpha, dtype=torch.float32)
+        )
+        self.gamma = gamma
+        self.reduction = reduction
+    def forward(self, logits, targets):
+        # logits:  [B, L]
+        # targets: [B, L], values 0/1
+        targets = targets.float()
+        # Standard BCE per element
+        bce = F.binary_cross_entropy_with_logits(
+            logits,
+            targets,
+            reduction="none"
+        )
+        probs = torch.sigmoid(logits)
+        # Probability assigned to the correct class
+        p_t = probs * targets + (1 - probs) * (1 - targets)
+        # alpha for positives, 1-alpha for negatives
+        alpha_t = (
+            self.alpha * targets
+            + (1 - self.alpha) * (1 - targets)
+        )
+        focal_factor = (1 - p_t) ** self.gamma
+        loss = alpha_t * focal_factor * bce
+        if self.reduction == "mean": #the normal reduction
+            return loss.mean()
+        elif self.reduction == "sum":
+            return loss.sum()
+        else:
+            return loss
 
-    seg_params = [
-        {"params": model.seg_head.parameters(), "lr": lr*0.1},
-    ]
-    if seg_train:
-        optimizer = torch.optim.AdamW(classification_params)
-    else:
-        optimizer = torch.optim.AdamW(seg_params)
-    return optimizer
 
-def make_classification_optimizer(lr, model):
-    classification_params = [
-        {"params": model.nnunet_feature_maps1.parameters(), "lr": lr},
-        {"params": model.nnunet_feature_maps2.parameters(), "lr": lr},
-        {"params": model.GEM_head.parameters(), "lr": lr},
-    ]
-    optimizer = torch.optim.AdamW(classification_params)
-    return optimizer
-
-def make_seg_optimizer(lr, model):
-    seg_params = [
-        {"params": model.seg_head.parameters(), "lr": lr},
-    ]
-    optimizer = torch.optim.AdamW(seg_params)
-    return optimizer

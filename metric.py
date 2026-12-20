@@ -1,3 +1,5 @@
+# creating a table with macro and weighted metrics for each model
+
 import pandas as pd
 import numpy as np
 
@@ -65,10 +67,12 @@ def summarize_multilabel_csv(csv_path):
     })
 
 files = {
-    "No modality weighting": "/argusdata4/sarah.teitz/classification/no_modality_t12_0.0001_8_labeled/t1_t2_classification/summary_mean_std.csv",
-    "Linear weighting": "/argusdata4/sarah.teitz/classification/linear_perclass_t12_0.0001_8_labeled/t1_t2_classification/summary_mean_std.csv",
-    "Learned weighting": "/argusdata4/sarah.teitz/classification/perclass_learnedmod_t12_0.0001_8_labeled/t1_t2_classification/summary_mean_std.csv",
-    "Attention weighting": "/argusdata4/sarah.teitz/classification/modality_atten_t12_0.0001_8_labeled/t1_t2_classification/summary_mean_std.csv",
+    # "focal loss gamma = 2": "/argusdata4/sarah.teitz/classification/focal_gam2_t12_0.0001_8_labeled/t1_t2_classification/summary_mean_std.csv",
+    # "focal loss gamma = 1": "/argusdata4/sarah.teitz/classification/focal_gam1_t12_0.0001_8_labeled/t1_t2_classification/summary_mean_std.csv",
+    # "focal loss gamma = 0": "/argusdata4/sarah.teitz/classification/focal_gam0_t12_0.0001_8_labeled/t1_t2_classification/summary_mean_std.csv",
+    # "weighted sampling": "/argusdata4/sarah.teitz/classification/weight_samp_t12_0.0001_8_labeled/t1_t2_classification/summary_mean_std.csv",
+    "Segmentation-based pooling": "/argusdata4/sarah.teitz/classification/no_modality_t12_0.0001_8_labeled/t1_t2_classification/summary_mean_std.csv",
+    "Whole image pooling": "/argusdata4/sarah.teitz/classification/seg_nomod_t12_0.0001_8_labeled/t1_t2_classification/summary_mean_std.csv"
     # "feature weighting": "/argusdata4/sarah.teitz/classification/feature_atten_t12_0.0001_8_labeled/t1_t2_classification/summary_mean_std.csv"
 }
 
@@ -80,8 +84,9 @@ all_results = pd.DataFrame({
 print(all_results.round(3))
 
 # Save
-all_results.to_csv("/argusdata4/sarah.teitz/figures/model_modality_summary.csv", encoding="utf-8-sig",index=True)
+all_results.to_csv("/argusdata4/sarah.teitz/figures/segmentation_noweighting_summary.csv", encoding="utf-8-sig",index=True)
 
 print(all_results)
 
 # ------------------------------------
+

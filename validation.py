@@ -1,12 +1,19 @@
+# validation - with scores
+
 # imports:
 from torch import nn
 import numpy as np
 import torch
 from sklearn.metrics import precision_recall_curve, average_precision_score
+from utilities import MultilabelFocalLoss
 
 # validate:
-def validation(model, val_loader, device, weighted_class, permute_orientation, if_add_t1=False, train_seg_epoch=False, post_train_seg=False): #
-    class_loss = nn.BCEWithLogitsLoss(weight=weighted_class)
+def validation(model, val_loader, device, weighted_class, permute_orientation, if_add_t1=False, test_seg = False, weighted_training = False, focal_loss= False): #
+    if focal_loss:
+        alpha = weighted_class / (weighted_class + 1.0)
+        class_loss = MultilabelFocalLoss(alpha=alpha, gamma=1)
+    else:
+        class_loss = nn.BCEWithLogitsLoss(weight=weighted_class)
     valid_loss = 0
     y_pred_list = []
     y_list = []
@@ -14,17 +21,20 @@ def validation(model, val_loader, device, weighted_class, permute_orientation, i
         for batch_num in val_loader: # maybe add in batch? need to fix because of torchIO?
             # batch is a dict of torchio.Tensors
             img_batch = batch_num['t2'].permute(*permute_orientation)  # shape [B, 1, D, H, W]
-            seg_batch = batch_num['t2_seg'].permute(*permute_orientation)  # shape [B, 1, D, H, W]
+            if test_seg:
+                seg_batch = torch.ones_like(batch_num['t2_seg'].permute(*permute_orientation))
+            else:
+                seg_batch = batch_num['t2_seg'].permute(
+                    *permute_orientation)  # shape [B, 1, D, H, W] for nnUnet, [B, 1, W, D, H] for MAE
+
+            # seg_batch = batch_num['t2_seg'].permute(*permute_orientation)  # shape [B, 1, D, H, W]
             y_batch = batch_num['class_label']  # shape [B, num_classes]
             img, segment, y = img_batch.to(device), seg_batch.to(device), y_batch.to(device)
             if if_add_t1:
                 t1_img_batch = batch_num['t1'].permute(
                     *permute_orientation)  # shape [B, 1, D, H, W] for nnUnet, [B, 1, W, D, H] for MAE
                 t1 = t1_img_batch.to(device)
-                if train_seg_epoch or post_train_seg:
-                    y_pred, _ = model(t1,img, segment, train_seg_epoch, post_train_seg)
-                else:
-                    y_pred, _ = model(t1, img, segment)
+                y_pred, _ = model(t1, img, segment)
             else:
                 y_pred, _ = model(img, segment)
             valid_loss += class_loss(y_pred, y).item()
@@ -36,7 +46,10 @@ def validation(model, val_loader, device, weighted_class, permute_orientation, i
     y_true = np.concatenate(y_list, axis=0)
     y_score = np.concatenate(y_pred_list, axis=0)
 
-    score = average_precision_score(y_true, y_score, average='weighted') # Macro = average over classes, micro = for balanced or weighted classes
+    if weighted_training:
+        score = average_precision_score(y_true, y_score, average='macro')
+    else:
+        score = average_precision_score(y_true, y_score, average='weighted') # Macro = average over classes, micro = for balanced or weighted classes
 
     return valid_loss/len(val_loader), score
 

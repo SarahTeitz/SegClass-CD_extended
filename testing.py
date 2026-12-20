@@ -1,6 +1,6 @@
 import os
 import numpy as np
-from models import GEM_multiple_classification, GEM_multiple_T1_T2_classification, GeM_mult_T1_T2_seg_class
+from models import GEM_multiple_classification, GEM_multiple_T1_T2_classification, ResNet_classification, ViT_classification
 import argparse
 import pickle
 import torch
@@ -10,7 +10,6 @@ from sklearn.metrics import precision_recall_fscore_support, multilabel_confusio
 import pandas as pd
 from pathlib import Path
 from sklearn.metrics import roc_curve
-from seg_trainer import get_segmentation_map
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--exp', type=str, default='', help='experiment name_name')
@@ -25,6 +24,8 @@ parser.add_argument('--gpu', type=str, default='3', help='GPU to use')
 parser.add_argument('--T1_only', type=bool, default=False, help='if training single contrast with T1')
 parser.add_argument('--modality_type', type=str, default='attention', help='attention, non, linear or learned')
 # parser.add_argument('--train_seg', type=bool, default=False, help='whether to train the segmentations or not')
+parser.add_argument('--test_seg', type=bool, default=False, help='test to see if the model is better or worse with or without the segmentation')
+parser.add_argument('--pool_type', type=str, default='GeM', help='GeM, Max or Avg')
 args = parser.parse_args()
 
 # path:
@@ -33,20 +34,19 @@ seg_dir = '/argusdata4/ang.a/EPI-IRN/AutoSegmentation/'
 T1_dir = '/argusdata4/ang.a/EPI-IRN/T1'
 pretrain_nnunet_path = "/argusdata4/naamagav/nnunet_finetune/original_results/Dataset001_MRI/nnUNetTrainer__nnUNetResEncUNetMPlans__3d_fullres" #trained in the lab
 pretrain_t1_nnunet_path = "/argusdata4/sarah.teitz/nnUnet/nnUNet_results/Dataset013_EPIT1/nnUNetTrainer__nnUNetPlans__3d_fullres" # trained based on t2 segmentations, t1 images
-# Dino_path = '/tcmldrive/users/sarah.teitz/dinov3-vits16-pretrain-lvd1689m/' # small Dinov3 model
 
 # load data split and paths
 if args.labelnum== 6:
-    with open("/argusdata4/sarah.teitz/data/classification/t2_ileum_splits_5folds.pkl", 'rb') as f: # '/argusdata4/sarah.teitz/data/classification/ileum_thick_splits_5folds.pkl' for one class
+    with open("/argusdata4/sarah.teitz/data/classification/t2_ileum_splits_5folds.pkl", 'rb') as f: # '/argusdata4/sarah.teitz/data/classification/ileum_thick_splits_5folds.pkl' for six T2 classes
         splits = pickle.load(f)
 elif args.labelnum == 1:
     with open("/argusdata4/sarah.teitz/data/classification/ileum_thick_splits_5folds.pkl", 'rb') as f: # '/argusdata4/sarah.teitz/data/classification/ileum_thick_splits_5folds.pkl' for one class
         splits = pickle.load(f)
 elif args.labelnum == 8:
-    with open("/argusdata4/sarah.teitz/data/classification/t1_t2_splits_5folds.pkl", 'rb') as f: # '/argusdata4/sarah.teitz/data/classification/ileum_thick_splits_5folds.pkl' for one class
+    with open("/argusdata4/sarah.teitz/data/classification/t1_t2_splits_5folds.pkl", 'rb') as f: # '/argusdata4/sarah.teitz/data/classification/ileum_thick_splits_5folds.pkl' for 8 T1 and T2 classes
         splits = pickle.load(f)
 elif args.labelnum == 7:
-    with open("/argusdata4/sarah.teitz/data/classification/t1_splits_5folds.pkl", 'rb') as f: # '/argusdata4/sarah.teitz/data/classification/ileum_thick_splits_5folds.pkl' for one class
+    with open("/argusdata4/sarah.teitz/data/classification/t1_splits_5folds.pkl", 'rb') as f: # '/argusdata4/sarah.teitz/data/classification/ileum_thick_splits_5folds.pkl' for seven T1 classes
         splits = pickle.load(f)
 
 # snapshots:
@@ -81,12 +81,11 @@ label_map = {1:0, 3:0, 4:0, 5:0, 6:0, 7:2}
 pool_D, pool_H, pool_W = 32, 128,128
 learn_disp = True
 permute_orientation =  (0,1,4,2,3)
-in_channels =  800 if model_name=='GEM_multiple_classification' else 1600 #if model_name=='t1_t2_classification'  #used to be 800 for 5 feature mapssimple_pooling = args.simple_pooling
+in_channels =  800 if model_name=='GEM_multiple_classification' else 2048 if model_name == 'dilation_classification' else 1600 #if model_name=='t1_t2_classification'  #used to be 800 for 5 feature mapssimple_pooling = args.simple_pooling
 if_T1_only = args.T1_only
 modality_type = args.modality_type
 trained_seg = False
-# train_seg = args.train_seg
-
+pool_type = args.pool_type
 
 def youden_thresholds(y_true_bin: np.ndarray, y_score: np.ndarray) -> np.ndarray:
     """
@@ -261,14 +260,19 @@ if __name__ == "__main__":
             collate_multiples = (128, 128, 16)
 
         elif model_name == 't1_t2_classification':
-            model = GEM_multiple_T1_T2_classification(pretrain_nnunet_path,pretrain_t1_nnunet_path, frozen_decoder, in_channels, num_classes,modality_type).to(device)
+            model = GEM_multiple_T1_T2_classification(pretrain_nnunet_path,pretrain_t1_nnunet_path, frozen_decoder, in_channels, num_classes,modality_type, pool_type).to(device)
             collate_multiples = (128, 128, 16)
             if_add_t1 = True
-        elif model_name == 'seg_classification':
-            model = GeM_mult_T1_T2_seg_class(pretrain_nnunet_path, pretrain_t1_nnunet_path, frozen_decoder, in_channels, num_classes, modality_type).to(device)
+
+        elif model_name == 'ResNet_classification':
+            model = ResNet_classification(in_channels,num_classes, modality_type).to(device)
             collate_multiples = (128, 128, 16)
             if_add_t1 = True
-            trained_seg = True
+
+        elif model_name == 'ViT_classification':
+            model = ViT_classification(in_channels,num_classes, modality_type).to(device)
+            collate_multiples = (1, 1, 1)
+            if_add_t1 = True
 
         model.load_state_dict(torch.load(best_model_path), strict=False) # add in result and: print("Missing:", result.missing_keys) print("Unexpected:", result.unexpected_keys)
 
@@ -295,7 +299,8 @@ if __name__ == "__main__":
         for batch_num in test_loader:  # maybe add in batch? need to fix because of torchIO?
             # batch is a dict of torchio.Tensors
             img_batch = batch_num['t2'].permute(*permute_orientation)  # shape [B, 1, D, H, W]
-            seg_batch = batch_num['t2_seg'].permute(*permute_orientation)  # shape [B, 1, D, H, W]
+            seg_batch = batch_num['t2_seg'].permute(*permute_orientation)  # shape [B, 1, D, H, W] for nnUnet, [B, 1, W, D, H] for MAE
+            # seg_batch = batch_num['t2_seg'].permute(*permute_orientation)  # shape [B, 1, D, H, W]
             y_batch = batch_num['class_label']  # shape [B, num_classes]
             # print(img_batch.dtype)
 

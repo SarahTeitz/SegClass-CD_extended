@@ -7,36 +7,42 @@ import pickle
 import os
 import torchio as tio
 from models import GEM_multiple_T1_T2_classification, GEM_multiple_classification, GeM_mult_T1_T2_seg_class
-from utilities import test_tranformations, make_subjects, pad_to_batch_max_collate
+from utilities import test_tranformations, make_subjects, pad_to_batch_max_collate, img_tranformations
 from seg_trainer import get_segmentation_map, T2_segment
 
 
-#
-# test_ids= 'SRMM000002895849' # check format - with the S -is in validation in fold 1
-# test_labels = np.array((0,0,0,0,0,0,0,0)) # [000000]
 
-test_ids= 'SRMM000003551556' # check format - with the S - fold 1
-test_labels = np.array((1,0,0,1,0,1,1,1)) # [000000]
+########## get the ID of the sample you want to check and which fold is the evaluation fold #########
+# negative sample - use # to not create images of negative sample
+test_ids= 'SRMM000002895849' # check format - with the S -is in validation in fold 1
+test_labels = np.array((0,0,0,0,0,0,0,0)) # [000000]
+
+#positive sample - un # to create image:
+# test_ids= 'SRMM000003551556' # check format - with the S - fold 1
+# test_labels = np.array((1,0,0,1,0,1,1,1)) # [000000]
 
 with open("/argusdata4/sarah.teitz/data/classification/t1_splits_5folds.pkl", "rb") as f:
     splits = pickle.load(f)
 
-# for fold_idx, fold in enumerate(splits["folds"]):
-#     val_ids, val_labels = fold["val"]
-#
-#     if test_ids in val_ids:
-#         idx = list(val_ids).index(test_ids)
-#
-#         print(f"Found in fold {fold_idx}")
-#         print("Validation index:", idx)
-#         print("Labels:", val_labels[idx])
-#         break
-# else:
-#     print("ID not found in any validation set")
+for fold_idx, fold in enumerate(splits["folds"]):
+    val_ids, val_labels = fold["val"]
 
+    if test_ids in val_ids:
+        idx = list(val_ids).index(test_ids)
+
+        print(f"Found in fold {fold_idx}")
+        print("Validation index:", idx)
+        print("Labels:", val_labels[idx])
+        break
+else:
+    print("ID not found in any validation set")
+
+
+
+########################## start getting the image ########################
 parser = argparse.ArgumentParser()
-parser.add_argument('--exp', type=str, default='alt_seg_full_lvl_t12_0.0001', help='experiment name_name')
-parser.add_argument('--model', type=str, default='seg_classification', help='model_name')
+parser.add_argument('--exp', type=str, default='modality_atten_t12_0.0001', help='experiment name_name')
+parser.add_argument('--model', type=str, default='t1_t2_classification', help='model_name')
 parser.add_argument('--frozen_decoder', type=bool, default=True, help= 'is the decoder frozen or not')
 parser.add_argument('--labelnum', type=int, default=8, help='trained samples')
 parser.add_argument('--dilation', type=int, default=3, help= 'segmentation dilation')
@@ -46,7 +52,7 @@ parser.add_argument('--gpu', type=str, default='3', help='GPU to use')
 # parser.add_argument('--simple_pooling', type=bool, default=False, help='if to use average (True) or attention pooling(False)')
 parser.add_argument('--T1_only', type=bool, default=False, help='if training single contrast with T1')
 parser.add_argument('--modality_type', type=str, default='attention', help='attention, non, linear or learned')
-# parser.add_argument('--train_seg', type=bool, default=True, help='whether to train the segmentations or not')
+parser.add_argument('--pool_type', type=str, default='GeM', help='GeM, Max or Avg')
 
 args = parser.parse_args()
 
@@ -83,18 +89,18 @@ label_map = {1:0, 3:0, 4:0, 5:0, 6:0, 7:2}
 permute_orientation = (0,1,4,2,3)
 if_add_t1 = False
 modality_type = args.modality_type
-trained_seg = False
-# train_seg = args.train_seg
+pool_type= args.pool_type
+
 
 thresholds = np.array([
-    0.499,  # inflammation
-    0.668,  # fistula
-    0.713,  # mesenteric edema
-    0.524,  # stenosis
-    0.598,  # comb sign
-    0.483,  # wall thickness
-    0.485,  # enhancement
-    0.565   # prestenotic dil
+    0.483,  # inflammation
+    0.663,  # fistula
+    0.666,  # mesenteric edema
+    0.528,  # stenosis
+    0.578,  # comb sign
+    0.46,  # wall thickness
+    0.492,  # enhancement
+    0.577   # prestenotic dil
 ])
 
 def normalize_map(x, eps=1e-8):
@@ -257,7 +263,7 @@ def crop_constant_padding_2d(img2d, cam2d=None, seg2d=None, margin=5, eps=1e-6):
 def save_middle_slice(img, cam, seg, out_png, title):
     d = cam.shape[0] // 2 -5
     transposed_image = img[0, 0, d].detach().cpu().numpy().T
-    transposed_seg = seg[d].T
+    transposed_seg = seg[0,0,d].T
     transposed_seg = np.ma.masked_where(transposed_seg == 0, transposed_seg)
     transposed_cam = cam[d].T
     # ------
@@ -271,7 +277,7 @@ def save_middle_slice(img, cam, seg, out_png, title):
 
     plt.figure(figsize=(6, 6))
     plt.imshow(img_crop, cmap="gray")
-    plt.imshow(seg_crop,cmap="Blues",alpha=0.45,vmin=0,vmax=1)
+    plt.imshow(seg_crop,cmap="Blues",alpha=0.45,vmin=0,vmax=1) #PuRd
     plt.imshow(cam_crop, alpha=0.50, cmap="hot")
     # plt.title(title)
     plt.axis("off")
@@ -281,6 +287,46 @@ def save_middle_slice(img, cam, seg, out_png, title):
         dpi=300,
         bbox_inches="tight",
         pad_inches=0
+    )
+    plt.close()
+
+def save_segmentation_overlay(img, seg, out_png, title):
+    d = max(0, seg.shape[0] // 2 - 5)
+
+    transposed_image = img[0, 0, d].detach().cpu().numpy().T
+    transposed_seg = seg[d].T
+
+    # Make background segmentation values transparent
+    transposed_seg = np.ma.masked_where(
+        transposed_seg == 0,
+        transposed_seg
+    )
+
+    img_crop, _, seg_crop = crop_constant_padding_2d(
+        transposed_image,
+        None,
+        transposed_seg,
+        margin=0,
+        eps=1e-5,
+    )
+
+    plt.figure(figsize=(6, 6))
+    plt.imshow(img_crop, cmap="gray")
+    plt.imshow(
+        seg_crop,
+        cmap="Blues",
+        alpha=0.45,
+        vmin=0,
+        vmax=1,
+    )
+    plt.title(title)
+    plt.axis("off")
+    plt.tight_layout()
+    plt.savefig(
+        out_png,
+        dpi=300,
+        bbox_inches="tight",
+        pad_inches=0,
     )
     plt.close()
 
@@ -303,14 +349,9 @@ for fold_num in range(5):
                     device)
             collate_multiples = (128, 128, 16)
         elif model_name == 't1_t2_classification':
-            model = GEM_multiple_T1_T2_classification(pretrain_nnunet_path,pretrain_t1_nnunet_path, frozen_decoder, in_channels, num_classes, modality_type).to(device)
+            model = GEM_multiple_T1_T2_classification(pretrain_nnunet_path,pretrain_t1_nnunet_path, frozen_decoder, in_channels, num_classes, modality_type, pool_type=pool_type).to(device)
             collate_multiples = (128, 128, 16)
             if_add_t1 = True
-        elif model_name == 'seg_classification':
-            model = GeM_mult_T1_T2_seg_class(pretrain_nnunet_path, pretrain_t1_nnunet_path, frozen_decoder, in_channels, num_classes, modality_type).to(device)
-            collate_multiples = (128, 128, 16)
-            if_add_t1 = True
-            trained_seg = True
 
         model.load_state_dict(torch.load(best_model_path), strict=False)
         model.eval()
@@ -338,10 +379,7 @@ for fold_num in range(5):
                 t1_img_batch = batch_num['t1'].permute(
                     *permute_orientation)  # shape [B, 1, D, H, W] for nnUnet, [B, 1, W, D, H] for MAE
                 t1 = t1_img_batch.to(device)
-                if trained_seg:
-                    y_pred, learned_segment = model(t1, img, segment, post_train_seg=trained_seg)
-                else:
-                    y_pred, _ = model(t1, img, segment)
+                y_pred, _ = model(t1, img, segment)
                 y_pred = torch.sigmoid(y_pred)
                 pred_binary = (y_pred.detach().cpu().numpy() >= thresholds).astype(int)
 
@@ -353,10 +391,6 @@ for fold_num in range(5):
                     print("all good")
                 else:
                     print("issues with predictions")
-                # target = logits[0, label_idx]
-                #
-                # t1_cam = gradcam_3d(t1_maps[0], target)
-                # t2_cam = gradcam_3d(t2_maps[0], target)
                 results = explain_multilevel_t1_t2(model, t1, img, segment, label_idx)
 
                 t2_np = img[0, 0].detach().cpu().numpy()
@@ -366,26 +400,17 @@ for fold_num in range(5):
                 t1_final_map = results["t1_levels"][1].detach().cpu().numpy()
                 t2_final_map = results["t2_levels"][1].detach().cpu().numpy()
 
+
+
                 # middle segment:
-                if  trained_seg:
-
-                    seg_binary = (learned_segment[0, 0] > 0.5).float()
-                    seg = seg_binary.detach().cpu().numpy() # [D, H, W]
-
-                    middle_d = seg[seg.shape[0] // 2 -5].T
-
-                    plt.figure(figsize=(6, 6))
-                    plt.imshow(middle_d, cmap="gray")
-                    plt.title(f"Ileum Middle Segment Slice")
-                    plt.axis("off")
-                    plt.savefig(f"/argusdata4/sarah.teitz/figures/maps/Segment{test_ids}.png", dpi=200)
-                    plt.close()
-                else:
-                    seg = segment.detach().cpu().numpy()
+                seg = segment.detach().cpu().numpy()
+                print("Dilation:", dilation)
+                print("Input segmentation shape:", segment.shape)
+                print("Foreground voxels:", (segment > 0).sum().item())
+                np.save('/argusdata4/sarah.teitz/figures/maps/fix', seg)
 
 
                 save_middle_slice(t1, t1_heat, seg, f"/argusdata4/sarah.teitz/figures/maps/T1_{test_ids}_fold{fold_num}heatmap.png", "T1 Feature Attribution Map")
                 save_middle_slice(img, t2_heat, seg, f"/argusdata4/sarah.teitz/figures/maps/T2_{test_ids}_fold{fold_num}heatmap.png", "T2 Feature Attribution Map")
-                 # need to save the middle slice that matches
 
                 print("probability:", results["probability"].item())
