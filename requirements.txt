@@ -1,0 +1,33 @@
+# Core dependencies for crohn_classification
+# Tested environment in the supplied requirements file: Python 3.12, PyTorch 2.6.0, CUDA 11.8.
+#
+# Install PyTorch from the CUDA 11.8 wheel index (see README instructions below).
+--extra-index-url https://download.pytorch.org/whl/cu118
+
+# PyTorch
+torch==2.6.0+cu118
+torchvision==0.21.0+cu118
+
+# Medical image processing and deep learning
+torchio==0.20.17
+SimpleITK==2.5.2
+monai==1.5.1
+nibabel==5.3.2
+nnunetv2 @ git+https://github.com/MIC-DKFZ/nnUNet.git@f8f5b494b7226b8b0b1bca34ad3e9b68facb52b8
+
+# Model backbones
+timm==1.0.20
+
+# Numerical computing and machine learning
+numpy==2.3.3
+scipy==1.16.2
+pandas==2.3.3
+scikit-learn==1.7.2
+
+# Visualization, logging, and progress
+matplotlib==3.10.7
+tensorboardX==2.6.2.2
+tqdm==4.67.1
+
+# Used by preprocessing.ipynb
+iterative-stratification==0.1.9
