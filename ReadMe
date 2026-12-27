@@ -1,4 +1,4 @@
-![Model Architecture](images/model.png)
+![Model Architecture](images/model.pdf)
 
 These files were used to train, evaluate and test the SegClass-CD model, used to classify T1 and T2 MRE images for eight ileal radiological findings. 
 For more information, see my thesis on Segmentation-Guided Multi-Label Classification of Ileal Crohn's Disease Findings on Multi-Contrast MR Enterography.
