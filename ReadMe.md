@@ -24,7 +24,9 @@ This is an extended, lab-specific version of the original SegClass-CD: https://g
 The required Python packages and dependencies are listed in requirements.txt.
 
 To install the dependencies:
+```bash
 pip install -r requirements.txt
+```
 
 # Usage
 Training:
