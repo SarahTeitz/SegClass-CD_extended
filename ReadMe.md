@@ -47,5 +47,11 @@ Additional model arguments can be used for ablation experiments.
 Test:
 similar to training
 
+# Paper/Thesis:
+Paper: https://papers.miccai.org/miccai-2026-sat/CLIP_003.html
+Thesis - under the title: Segmentation-Guided Multi-Label Classification of Ileal Crohn's Disease Findings on Multi-Contrast MR Enterography.
+
+
+
 
 
