@@ -33,14 +33,16 @@ Training:
 The training script supports single-contrast and multi-contrast classification.
 
 Single-contrast model:
+```bash
 python train.py --model GEM_multiple_classification
-
+```
 
 To train using T1 instead of T2, set T1_only=True in the model arguments.
 
 Multi-contrast model:
+```bash
 python train.py --model t1_t2_classification
-
+```
 
 Additional model arguments can be used for ablation experiments.
 
