@@ -4,8 +4,10 @@
 
 # Overview
 
-These files were used to train, evaluate and test the SegClass-CD model, used to classify T1 and T2 MRE images for eight ileal radiological findings:
+SegClass-CD is used to classify T1 and T2 MRE images, with the use of ileal segmentations for eight ileal radiological findings:
 Wall thickness, wall enhancement, inflammation, stenosis, pre-stenotic dilation, comb sign, fistula and mesenteric edema/fat stranding.
+These files were used to train, evaluate and test the model.
+The model expects the following as input: matching coronal T1 and T2 contrast images (or single contrast image for the single contrast model), coronal ileum segment and the eight labels.
 
 This is an extended, lab-specific version of the original SegClass-CD: https://github.com/SarahTeitz/SegClass-CD
 
