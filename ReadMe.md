@@ -9,7 +9,7 @@ Wall thickness, wall enhancement, inflammation, stenosis, pre-stenotic dilation,
 
 These files were used to train, evaluate and test the model.
 
-The model expects the following as input: matching coronal T1 and T2 contrast images (or single contrast image for the single contrast model), coronal ileum segment and the eight labels.
+The model expects the following as input: matching coronal T1 and T2 contrast images (or a single contrast image for the single contrast model), coronal ileum segment and the eight labels.
 
 This is an extended, lab-specific version of the original SegClass-CD: https://github.com/SarahTeitz/SegClass-CD
 
